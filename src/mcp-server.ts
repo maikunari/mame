@@ -50,7 +50,12 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { askHuman, getActiveTask, type ActiveTask } from "./ask-human-state.js";
+import {
+  askHuman,
+  getActiveTask,
+  setQuestionDeliverer,
+  type ActiveTask,
+} from "./ask-human-state.js";
 import { childLogger } from "./logger.js";
 
 const log = childLogger("mcp-server");
@@ -98,6 +103,11 @@ export interface McpServerOptions {
 export async function startMcpServer(options: McpServerOptions): Promise<McpServerHandle> {
   const port = options.port ?? 3848;
   const host = options.host ?? "127.0.0.1";
+
+  // Share the delivery callback with ask-human-state so approval prompts
+  // raised from the tool layer (requiresApproval) reach the user through
+  // the same gateway path as ask_human questions.
+  setQuestionDeliverer(options.onQuestion);
 
   // Per-session map of transport instances. Each MCP client (each Claude
   // Code invocation) gets its own session created on the initialize

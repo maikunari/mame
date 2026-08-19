@@ -3,6 +3,7 @@
 import { Client, GatewayIntentBits, type TextChannel } from "discord.js";
 import { messagingApi, middleware } from "@line/bot-sdk";
 import express from "express";
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import readline from "readline";
@@ -25,13 +26,32 @@ import { PUBLIC_DIR } from "./magazine/state.js";
 
 const log = childLogger("gateway");
 
-function splitMessage(text: string, maxLen: number): string[] {
+export function splitMessage(text: string, maxLen: number): string[] {
   if (text.length <= maxLen) return [text];
   const chunks: string[] = [];
   let remaining = text;
   while (remaining.length > 0) {
-    chunks.push(remaining.slice(0, maxLen));
-    remaining = remaining.slice(maxLen);
+    if (remaining.length <= maxLen) {
+      chunks.push(remaining);
+      break;
+    }
+    let cut = maxLen;
+    // Prefer a clean break at a newline (else a space) in the final 20% of the
+    // chunk, so we don't slice sentences/code lines in half.
+    const minCut = Math.floor(maxLen * 0.8);
+    const window = remaining.slice(0, maxLen);
+    const nl = window.lastIndexOf("\n");
+    const sp = window.lastIndexOf(" ");
+    if (nl >= minCut) cut = nl + 1;
+    else if (sp >= minCut) cut = sp + 1;
+
+    // Never split a UTF-16 surrogate pair (would corrupt emoji/CJK ext chars)
+    const code = remaining.charCodeAt(cut - 1);
+    if (code >= 0xd800 && code <= 0xdbff) cut -= 1;
+    if (cut <= 0) cut = maxLen;
+
+    chunks.push(remaining.slice(0, cut));
+    remaining = remaining.slice(cut);
   }
   return chunks;
 }
@@ -48,13 +68,20 @@ export class Gateway {
   private complexModeChannels = new Set<string>();
   // Per-channel thinking level override (persists until changed or restart)
   private thinkingOverrides = new Map<string, "off" | "low" | "medium" | "high">();
+  // Shared secret required on /webhook/* POSTs (loaded in startWebhooks)
+  private webhookSecret: string | null = null;
 
   constructor(config: MameConfig, persona: PersonaConfig, vault: Vault) {
     this.config = config;
     this.persona = persona;
     this.vault = vault;
     this.webhookServer = express();
-    this.webhookServer.use(express.json({ limit: "100kb" })); // Limit request body size
+    // Limit request body size. LINE is excluded: @line/bot-sdk's middleware()
+    // needs the raw request stream for signature verification (it reads the
+    // body itself and sets req.body to the parsed JSON).
+    this.webhookServer.use((req, res, next) =>
+      req.path === "/line/webhook" ? next() : express.json({ limit: "100kb" })(req, res, next)
+    );
   }
 
   async start(): Promise<void> {
@@ -207,7 +234,7 @@ export class Gateway {
           : undefined;
         const thinkingOverride = this.thinkingOverrides.get(msg.channelId);
 
-        const turn = this.buildTurn(messageText, "discord", project, modelOverride, thinkingOverride);
+        const turn = this.buildTurn(messageText, "discord", project, modelOverride, thinkingOverride, msg.channelId);
         if (imageUrls.length > 0) turn.imageUrls = imageUrls;
         const reply = await think(turn);
 
@@ -361,7 +388,7 @@ export class Gateway {
       // Known user — normal conversation
       const project = globalUserMap[msg.sender] || undefined;
 
-      const reply = await think(this.buildTurn(msg.text, "signal", project));
+      const reply = await think(this.buildTurn(msg.text, "signal", project, undefined, undefined, msg.sender));
 
       for (const chunk of splitMessage(reply, 5000)) {
         await this.signal!.send(msg.sender, chunk);
@@ -491,7 +518,36 @@ export class Gateway {
 
     this.webhookServer.use("/magazine", express.static(PUBLIC_DIR));
 
-    this.webhookServer.post("/webhook/:source", async (req, res) => {
+    // Shared-secret auth for webhook ingestion. /health, /magazine and
+    // /x/callback stay unauthenticated.
+    this.webhookSecret = (await this.vault.get("global", "WEBHOOK_SECRET")) || null;
+    if (!this.webhookSecret) {
+      log.warn("webhook secret not set — webhook ingestion disabled");
+    }
+    const requireWebhookSecret: express.RequestHandler = (req, res, next) => {
+      if (!this.webhookSecret) {
+        res.status(403).json({ error: "webhook ingestion disabled" });
+        return;
+      }
+      const provided = req.header("X-Webhook-Secret") || "";
+      const a = Buffer.from(provided);
+      const b = Buffer.from(this.webhookSecret);
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        res.status(403).json({ error: "forbidden" });
+        return;
+      }
+      next();
+    };
+
+    // Must be registered before /webhook/:source, which would otherwise
+    // swallow "test" as a source and make this route unreachable.
+    this.webhookServer.post("/webhook/test", requireWebhookSecret, async (req, res) => {
+      const message = req.body.message || "Test webhook received";
+      res.status(200).json({ received: true, message });
+      await this.notify(undefined, `🔔 ${message}`);
+    });
+
+    this.webhookServer.post("/webhook/:source", requireWebhookSecret, async (req, res) => {
       const source = req.params.source;
       const message = `Incoming webhook from ${source}: ${JSON.stringify(req.body)}`;
       // TODO: parseWebhook and routeWebhookToProject per source
@@ -502,14 +558,16 @@ export class Gateway {
       await this.notify(undefined, reply);
     });
 
-    this.webhookServer.post("/webhook/test", async (req, res) => {
-      const message = req.body.message || "Test webhook received";
-      res.status(200).json({ received: true, message });
-      await this.notify(undefined, `🔔 ${message}`);
-    });
-
     const port = this.config.webhook?.port || 3847;
-    const host = process.env.MAME_BIND_HOST || "0.0.0.0";
+    const host = process.env.MAME_BIND_HOST || "127.0.0.1";
+    const isLoopback =
+      host === "127.0.0.1" || host === "::1" || host === "localhost" || host.startsWith("127.");
+    if (!isLoopback) {
+      log.warn(
+        { host },
+        `MAME_BIND_HOST=${host} exposes the webhook server beyond loopback — make sure it sits behind a trusted proxy`
+      );
+    }
     this.webhookServer.listen(port, host, () => {
       log.info({ host, port }, `Webhook server listening on ${host}:${port}`);
     }).on("error", (err: NodeJS.ErrnoException) => {
@@ -666,11 +724,13 @@ export class Gateway {
     channel: Turn["channel"],
     project?: string,
     modelOverride?: string,
-    thinkingOverride?: Turn["thinkingLevel"]
+    thinkingOverride?: Turn["thinkingLevel"],
+    channelId?: string
   ): Turn {
     return {
       message,
       channel,
+      channelId,
       project: project || undefined,
       personaId: this.persona.name,
       soulFile: this.persona.soul,

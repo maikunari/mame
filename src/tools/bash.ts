@@ -17,6 +17,8 @@ function truncate(str: string, max: number): string {
 }
 
 registerTool({
+  // Arbitrary shell on the host — the user confirms every invocation.
+  requiresApproval: true,
   definition: {
     name: "bash",
     description:

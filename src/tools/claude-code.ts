@@ -90,7 +90,11 @@ registerTool({
         registerTask({
           taskId,
           channel: ctx.turn.channel as AskHumanChannel,
-          channelId: undefined, // TODO: plumb through Discord channel ID from Turn
+          // Pin the task to the exact conversation that dispatched it, so
+          // provideAnswer() only accepts replies from there. Undefined for
+          // channels that don't carry an ID — routing then falls back to
+          // channel-only matching, as before.
+          channelId: ctx.turn.channelId,
           persona: ctx.turn.personaId,
           description: task.slice(0, 120),
         });
@@ -151,7 +155,11 @@ registerTool({
               MAME_MCP_URL: mcpUrl,
               MAME_TASK_ID: taskId,
             },
-            timeout: awaitResult ? 600000 : undefined, // 10 min timeout if awaiting
+            // 20 min when awaiting: the subprocess must outlive a late
+            // ask_human question (10 min timeout) plus the work that
+            // follows the answer. Fire-and-forget still gets a ceiling so
+            // a wedged subprocess can't linger forever.
+            timeout: awaitResult ? 20 * 60_000 : 60 * 60_000,
           },
           (error, stdout, stderr) => {
             resolve({

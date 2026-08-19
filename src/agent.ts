@@ -34,6 +34,13 @@ export interface Turn {
   message: string;
   imageUrls?: string[];
   channel: "discord" | "line" | "signal" | "email" | "webhook" | "cli" | "heartbeat";
+  /**
+   * Channel-specific identifier for the conversation this turn came from
+   * (Discord channel ID, Signal sender number). Used to pin ask-human
+   * questions and approval prompts to the exact conversation. Absent for
+   * channels that don't carry one (heartbeat, webhook, cli).
+   */
+  channelId?: string;
   project?: string;
   personaId: string;
   soulFile: string;

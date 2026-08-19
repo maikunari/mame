@@ -1,6 +1,6 @@
 # Mame まめ
 
-**v0.1.2** — A minimal persistent AI agent that lives on your machine, talks to you on Discord, remembers what matters, and orchestrates other agents on your behalf.
+**v0.2.0** — A minimal persistent AI agent that lives on your machine, talks to you on Discord, remembers what matters, and orchestrates other agents on your behalf.
 
 ~6,000 lines of TypeScript. 17 dependencies. One SQLite file for memory. Runs on any Linux host with systemd — a home server, VPS, or cloud instance all work the same way.
 
@@ -396,8 +396,10 @@ curl http://localhost:3848/health
 
 - **Vault** — secrets stored AES-256-GCM encrypted in `~/.mame/.vault/`; decrypted into `process.env` at daemon startup using a master key that lives **only** in the systemd credential tmpfs during service runtime (never on disk in plaintext post-cutover)
 - **Secret detection** — `memory.remember()` refuses to store content matching known API key patterns (OpenAI `sk-`, Anthropic, Brave `BSA`, GitHub `ghp_`, Google `AIza`, Slack `xoxb-`, AWS `AKIA`, JWT, 64-char hex, long base64). Plus a SOUL-level rule instructing the agent to refuse even without the code guard.
-- **Tool approval** — destructive actions (deploy, delete, send external email) are gated by explicit confirmation in the SOUL
+- **Tool approval (enforced in code)** — tools flagged `requiresApproval` (`bash`, `self_modify`) never execute until you approve them: the tool call pauses, an "Approval needed" prompt with the tool input arrives in your Discord/Signal channel, and only a yes-shaped reply within 5 minutes lets it run. Denials, timeouts, and channels with no human (heartbeat, webhook, CLI) all fail closed. The SOUL-level confirmation rule still applies on top.
+- **Webhook auth** — `/webhook/*` requires an `X-Webhook-Secret` header (timing-safe compare) matching the vault key `global/WEBHOOK_SECRET`; with no secret configured, webhook ingestion is disabled entirely. The webhook server binds to `127.0.0.1` by default — set `MAME_BIND_HOST` explicitly (ideally behind a trusted proxy) to expose it.
 - **Localhost-only MCP server** — the embedded MCP server binds to `127.0.0.1` and is never exposed to the network
+- **Pinned answer routing** — `ask_human` questions and approval prompts are pinned to the exact Discord channel / Signal sender that dispatched the task, so a message in another channel can't answer them
 - **Systemd sandboxing** — `NoNewPrivileges`, `ProtectSystem=full`, `ProtectHome=read-only`, `ReadWritePaths` scoped to only `~/.mame` and the project directory
 
 ## Dependencies

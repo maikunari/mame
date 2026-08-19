@@ -19,6 +19,14 @@ function getMasterKey(): Buffer {
       "Generate one with: openssl rand -hex 32"
     );
   }
+  // Buffer.from silently truncates malformed hex — validate the shape first
+  // so a typo'd key fails loudly instead of producing a short/garbage key.
+  if (!/^[0-9a-fA-F]{64}$/.test(key)) {
+    throw new Error(
+      "MAME_MASTER_KEY must be 64 hex characters (32 bytes). " +
+      "Generate with: openssl rand -hex 32"
+    );
+  }
   return Buffer.from(key, "hex");
 }
 
@@ -47,7 +55,9 @@ export class Vault {
   constructor() {
     this.masterKey = getMasterKey();
     this.vaultDir = path.join(MAME_HOME, ".vault");
-    fs.mkdirSync(this.vaultDir, { recursive: true });
+    // Owner-only: mkdirSync's mode is subject to umask, so chmod explicitly.
+    fs.mkdirSync(this.vaultDir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(this.vaultDir, 0o700);
   }
 
   /**
@@ -96,6 +106,14 @@ export class Vault {
 
   private async save(project: string, secrets: Record<string, string>): Promise<void> {
     const file = path.join(this.vaultDir, `${project}.enc`);
-    fs.writeFileSync(file, encrypt(JSON.stringify(secrets), this.masterKey));
+    // Write-then-rename so a crash mid-write can't truncate the existing vault.
+    const tmp = `${file}.tmp-${process.pid}`;
+    try {
+      fs.writeFileSync(tmp, encrypt(JSON.stringify(secrets), this.masterKey), { mode: 0o600 });
+      fs.renameSync(tmp, file);
+    } catch (err) {
+      try { fs.unlinkSync(tmp); } catch { /* best effort */ }
+      throw err;
+    }
   }
 }

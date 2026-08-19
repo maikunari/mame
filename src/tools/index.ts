@@ -15,6 +15,7 @@ import type { AgentTool, AgentToolResult } from "@mariozechner/pi-agent-core";
 import pRetry, { AbortError } from "p-retry";
 import type { Turn } from "../agent.js";
 import type { ToolDefinition } from "../model-router.js";
+import { askApproval } from "../ask-human-state.js";
 
 export interface ToolContext {
   turn: Turn;
@@ -68,6 +69,53 @@ function isTransientError(error: unknown): boolean {
     return status === 429 || status === 503 || status === 502 || status === 504;
   }
   return false;
+}
+
+// ---------------------------------------------------------------------------
+// Approval gate — enforcement for ToolHandler.requiresApproval.
+//
+// Flagged tools (bash, self_modify) must not run until the human says so.
+// The confirmation goes out over the same ask-human plumbing the MCP
+// ask_human tool uses, so the user answers by replying in the channel
+// they're already talking in. Anything other than a clear yes — a denial,
+// a timeout, an undeliverable channel — fails closed.
+// ---------------------------------------------------------------------------
+
+const AFFIRMATIVE_RE = /^(y|yes|approve|approved|ok|okay|do it|go ahead)/i;
+
+/**
+ * Throws with a model-readable message when the user doesn't approve.
+ * Returns normally (and immediately) for tools that aren't flagged.
+ */
+async function enforceApproval(
+  handler: ToolHandler,
+  input: Record<string, unknown>,
+  turn: Turn
+): Promise<void> {
+  if (!handler.requiresApproval) return;
+
+  const name = handler.definition.name;
+  // Show the user what they're approving. Truncated — some tool inputs
+  // (self_modify patches) are far too long for a chat message.
+  const preview = JSON.stringify(input).slice(0, 800);
+  const question =
+    `⚠️ **Approval needed** to run \`${name}\`:\n\n\`\`\`json\n${preview}\n\`\`\`\n\n` +
+    `Reply **yes** to approve, anything else to deny.`;
+
+  let answer: string;
+  try {
+    answer = await askApproval(question, turn);
+  } catch (err) {
+    // Undeliverable, timed out, or blocked by an active task.
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[tools] ${name} approval unavailable: ${msg}`);
+    throw new Error(`user did not approve ${name}: ${msg}`);
+  }
+
+  if (!AFFIRMATIVE_RE.test(answer.trim())) {
+    console.warn(`[tools] ${name} denied by user`);
+    throw new Error(`user did not approve ${name}. They said: "${answer.trim()}"`);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -125,9 +173,11 @@ export async function executeToolCalls(
     }
 
     try {
-      const result = await withRetry(
-        () => handler.execute(block.input as Record<string, unknown>, { turn })
-      );
+      const input = (block.input as Record<string, unknown>) ?? {};
+      // Approval gate runs once, outside the retry budget — a transient
+      // failure shouldn't re-prompt the user.
+      await enforceApproval(handler, input, turn);
+      const result = await withRetry(() => handler.execute(input, { turn }));
       results.push({
         type: "tool_result",
         tool_use_id: block.id,
@@ -184,14 +234,15 @@ function toolHandlerToAgentTool(
       _toolCallId: string,
       params: unknown
     ): Promise<AgentToolResult<unknown>> => {
+      const input = (params as Record<string, unknown>) ?? {};
       try {
+        // Approval gate runs once, before the retry loop — a transient
+        // failure shouldn't re-prompt the user.
+        await enforceApproval(handler, input, turn);
         const result = await pRetry(
           async () => {
             try {
-              return await handler.execute(
-                (params as Record<string, unknown>) ?? {},
-                { turn }
-              );
+              return await handler.execute(input, { turn });
             } catch (err) {
               // Non-transient errors bypass the retry budget entirely.
               if (!isTransientError(err)) {

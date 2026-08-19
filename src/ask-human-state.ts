@@ -27,6 +27,21 @@ import { childLogger } from "./logger.js";
 
 const log = childLogger("ask-human");
 
+/**
+ * Signature of the callback that actually delivers a question to the
+ * human (gateway.notify under the hood). The MCP server passes one per
+ * askHuman() call; approval prompts raised from the tool layer have no
+ * such callback in scope, so the daemon registers the same function here
+ * once at startup via setQuestionDeliverer().
+ */
+export type QuestionDeliverer = (task: ActiveTask, question: string) => Promise<void>;
+
+let questionDeliverer: QuestionDeliverer | null = null;
+
+export function setQuestionDeliverer(fn: QuestionDeliverer): void {
+  questionDeliverer = fn;
+}
+
 export type AskHumanChannel = "discord" | "signal" | "cli" | "webhook";
 
 export interface ActiveTask {
@@ -216,6 +231,65 @@ export async function askHuman(
       }
     });
   });
+}
+
+/**
+ * Timeout for an approval prompt. Shorter than DEFAULT_ASK_TIMEOUT_MS —
+ * the user is right there in the conversation that triggered the tool
+ * call, so five minutes is plenty and a stalled agent loop is worse than
+ * a denied tool.
+ */
+export const APPROVAL_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
+
+/**
+ * Ask the human to approve a dangerous tool call. Reuses the ask-human
+ * plumbing by registering a short-lived task around a single askHuman()
+ * call, so the answer arrives through exactly the same gateway path as a
+ * Claude Code question.
+ *
+ * Fails closed (throws) when approval can't be delivered: no channel the
+ * user reads, no deliverer wired up, or a coding task already holding the
+ * single-task slot. Callers turn the throw into an error tool_result.
+ */
+export async function askApproval(
+  question: string,
+  turn: { channel: string; channelId?: string; personaId: string }
+): Promise<string> {
+  // Only channels a human actually reads and can reply on. "cli" is
+  // excluded on purpose: the tool layer has no access to the TUI's
+  // stdin, so there'd be nowhere for an answer to come from.
+  if (turn.channel !== "discord" && turn.channel !== "signal") {
+    throw new Error(
+      `Approval-gated tools need a messaging channel (Discord or Signal) so the user can confirm; this turn is on "${turn.channel}".`
+    );
+  }
+
+  if (questionDeliverer === null) {
+    throw new Error(
+      "Approval requested but no question deliverer is registered; the messaging path is unavailable."
+    );
+  }
+
+  if (activeTask !== null) {
+    throw new Error(
+      `Approval requested but task ${activeTask.taskId} is already active; approval-gated tools can't run alongside a coding task.`
+    );
+  }
+
+  const taskId = `approval_${Date.now().toString(36)}`;
+  registerTask({
+    taskId,
+    channel: turn.channel as AskHumanChannel,
+    channelId: turn.channelId,
+    persona: turn.personaId,
+    description: "approval request",
+  });
+
+  try {
+    return await askHuman(question, questionDeliverer, APPROVAL_TIMEOUT_MS);
+  } finally {
+    clearTask(taskId);
+  }
 }
 
 /**
