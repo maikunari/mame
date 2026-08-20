@@ -79,6 +79,28 @@ describe("parseScheduleWithModel", () => {
     expect(entries).toEqual([]);
   });
 
+  it("keeps the first captured schedule when a second submit_schedule call is empty", async () => {
+    chatMock
+      .mockResolvedValueOnce(
+        toolCall({
+          entries: [
+            { cron: "30 7 * * *", prompt: "Morning brief", project: "alpha" },
+          ],
+        })
+      )
+      .mockResolvedValueOnce(
+        toolCall({
+          entries: [],
+        })
+      );
+
+    const entries = await parseScheduleWithModel("openrouter/x-ai/grok-4.5", markdown);
+    expect(entries).toEqual([
+      { cron: "30 7 * * *", prompt: "Morning brief", project: "alpha" },
+    ]);
+    expect(chatMock).toHaveBeenCalledTimes(2);
+  });
+
   it("returns [] on malformed entries", async () => {
     chatMock
       .mockResolvedValueOnce(

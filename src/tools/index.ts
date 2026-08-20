@@ -6,10 +6,10 @@
 import pRetry, { AbortError } from "p-retry";
 import type { Turn } from "../agent.js";
 import { askApproval } from "../ask-human-state.js";
-import { isTransientError } from "../llm/errors.js";
+import { isTransientToolError } from "../llm/errors.js";
 import type { LoopTool } from "../llm/loop.js";
 
-export { isTransientError };
+export { isTransientToolError as isTransientError };
 
 export interface ToolDefinition {
   name: string;
@@ -121,7 +121,7 @@ function toolHandlerToLoopTool(handler: ToolHandler, turn: Turn): LoopTool {
             try {
               return await handler.execute(input, { turn });
             } catch (err) {
-              if (!isTransientError(err)) {
+              if (!isTransientToolError(err)) {
                 throw new AbortError(err instanceof Error ? err.message : String(err));
               }
               throw err;

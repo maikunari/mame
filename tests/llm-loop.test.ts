@@ -106,6 +106,43 @@ describe("runAgentLoop", () => {
     expect(result.text).toMatch(/iteration cap of 25/);
   });
 
+  it("stores empty-string assistant content instead of null when there are no tool calls", async () => {
+    chatMock.mockResolvedValueOnce({
+      content: null,
+      toolCalls: [],
+      finishReason: "stop",
+    });
+
+    const result = await runAgentLoop({
+      model: "openrouter/x-ai/grok-4.5",
+      system: "sys",
+      messages: [{ role: "user", content: "go" }],
+      tools: [],
+      thinkingLevel: "off",
+    });
+
+    const last = result.messages[result.messages.length - 1];
+    expect(last).toEqual({ role: "assistant", content: "" });
+  });
+
+  it("does not mark a TypeError from execute as retriesExhausted", async () => {
+    const execute = vi.fn().mockRejectedValue(new TypeError("cannot read properties of undefined"));
+    chatMock
+      .mockResolvedValueOnce(toolResponse("echo", { x: "1" }))
+      .mockResolvedValueOnce(textResponse("recovered"));
+
+    const result = await runAgentLoop({
+      model: "openrouter/x-ai/grok-4.5",
+      system: "sys",
+      messages: [{ role: "user", content: "go" }],
+      tools: [echoTool(execute)],
+      thinkingLevel: "off",
+    });
+
+    const toolMsg = result.messages.find((m) => m.role === "tool");
+    expect(String(toolMsg?.content)).toContain('"retriesExhausted":false');
+  });
+
   it("applies toolChoice on the first request only", async () => {
     const execute = vi.fn().mockResolvedValue({ captured: true });
     chatMock

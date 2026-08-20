@@ -109,4 +109,25 @@ describe("requiresApproval gate via getLoopTools", () => {
     expect(askApprovalMock).toHaveBeenCalledOnce();
     expect(execute).toHaveBeenCalledTimes(2);
   }, 15_000);
+
+  it("does not retry HTTP 500 from an approved tool", async () => {
+    const execute = vi
+      .fn()
+      .mockRejectedValue(Object.assign(new Error("upstream 500"), { status: 500 }));
+    registerTool({
+      requiresApproval: true,
+      definition: {
+        name: "test_flagged_500",
+        description: "flagged",
+        input_schema: { type: "object", properties: {} },
+      },
+      execute,
+    });
+    askApprovalMock.mockResolvedValue("yes");
+
+    const tool = findTool("test_flagged_500");
+    await expect(tool.execute({})).rejects.toThrow(/upstream 500/);
+    expect(askApprovalMock).toHaveBeenCalledOnce();
+    expect(execute).toHaveBeenCalledOnce();
+  });
 });

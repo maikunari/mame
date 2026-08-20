@@ -67,6 +67,11 @@ export async function parseScheduleWithModel(
       "Submit the parsed schedule entries extracted from the document. Call this exactly once with all valid schedule entries you found. If the document contains no scheduled tasks, call it with an empty entries array.",
     parameters: ScheduleSchema as unknown as Record<string, unknown>,
     execute: async (params: Record<string, unknown>) => {
+      // A second forced-tool iteration can call this again with an empty
+      // payload; keep the first successful capture.
+      if (captured !== null) {
+        return `Already captured ${captured.length} schedule entries; ignoring subsequent call.`;
+      }
       const entries = (params as ScheduleSchemaType).entries;
       if (!Array.isArray(entries) || !entries.every(isValidEntry)) {
         log.error({ params }, "Schedule parser received malformed entries");

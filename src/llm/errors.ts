@@ -12,32 +12,59 @@ export class LlmError extends Error {
   }
 }
 
+function hasTransientMessage(
+  error: unknown,
+  needles: readonly string[]
+): boolean {
+  if (!(error instanceof Error)) return false;
+  const msg = error.message.toLowerCase();
+  return needles.some((n) => msg.includes(n));
+}
+
+function hasTransientStatus(error: unknown, statuses: ReadonlySet<number>): boolean {
+  if (typeof error !== "object" || error === null || !("status" in error)) return false;
+  return statuses.has((error as { status: number }).status);
+}
+
+const LLM_TRANSIENT_MESSAGES = [
+  "timeout",
+  "econnreset",
+  "econnrefused",
+  "fetch failed",
+  "network",
+  "socket hang up",
+  "enotfound",
+  "eai_again",
+] as const;
+
+const TOOL_TRANSIENT_MESSAGES = ["timeout", "econnreset", "econnrefused"] as const;
+
+const LLM_TRANSIENT_STATUS = new Set([429, 500, 502, 503, 504]);
+const TOOL_TRANSIENT_STATUS = new Set([429, 502, 503, 504]);
+
 /**
- * Transient = worth retrying: network timeouts/resets, fetch failures,
- * and HTTP 429/502/503/504. Shared by the LLM client and tool execution.
+ * Transient for the LLM HTTP client: network failures plus
+ * HTTP 429/500/502/503/504. Fetch TypeErrors are covered by the
+ * message substrings ("fetch failed", "network") — do not treat
+ * every TypeError as transient (tool-handler bugs are TypeErrors too).
  */
 export function isTransientError(error: unknown): boolean {
-  if (error instanceof TypeError) return true;
-  if (error instanceof Error) {
-    const msg = error.message.toLowerCase();
-    if (
-      msg.includes("timeout") ||
-      msg.includes("econnreset") ||
-      msg.includes("econnrefused") ||
-      msg.includes("fetch failed") ||
-      msg.includes("network") ||
-      msg.includes("socket hang up") ||
-      msg.includes("enotfound") ||
-      msg.includes("eai_again")
-    ) {
-      return true;
-    }
-  }
-  if (typeof error === "object" && error !== null && "status" in error) {
-    const status = (error as { status: number }).status;
-    return status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
-  }
-  return false;
+  return (
+    hasTransientMessage(error, LLM_TRANSIENT_MESSAGES) ||
+    hasTransientStatus(error, LLM_TRANSIENT_STATUS)
+  );
+}
+
+/**
+ * Narrower tool-execution predicate matching the pre-0.4.0 gate:
+ * timeout/econnreset/econnrefused plus HTTP 429/502/503/504.
+ * HTTP 500 and generic "network" wording are not retried after approval.
+ */
+export function isTransientToolError(error: unknown): boolean {
+  return (
+    hasTransientMessage(error, TOOL_TRANSIENT_MESSAGES) ||
+    hasTransientStatus(error, TOOL_TRANSIENT_STATUS)
+  );
 }
 
 /** Strip HTML error walls and cap length so we don't dump a whole CDN page. */

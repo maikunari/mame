@@ -93,7 +93,8 @@ export async function runAgentLoop(opts: LoopOptions): Promise<LoopResult> {
     if (response.toolCalls.length === 0) {
       messages.push({
         role: "assistant",
-        content: response.content,
+        // OpenAI requires non-null content when tool_calls is absent.
+        content: response.content ?? "",
       });
       return {
         messages,
