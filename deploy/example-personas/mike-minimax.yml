@@ -4,7 +4,7 @@ language: "en"
 
 models:
   default: openrouter/minimax/minimax-m2.7
-  heartbeat: google/gemini-3.1-flash-lite-preview
+  heartbeat: openrouter/google/gemini-2.5-flash
 
 tools:
   - memory

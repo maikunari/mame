@@ -2,7 +2,7 @@
 
 **v0.3.0** — A minimal persistent AI agent that lives on your machine, talks to you on Discord, remembers what matters, and orchestrates other agents on your behalf.
 
-~6,000 lines of TypeScript. 17 dependencies. One SQLite file for memory. Runs on any Linux host with systemd — a home server, VPS, or cloud instance all work the same way.
+~6,000 lines of TypeScript. 16 dependencies. One SQLite file for memory. Runs on any Linux host with systemd — a home server, VPS, or cloud instance all work the same way.
 
 まめ — *diligent, hardworking, small but mighty.*
 
@@ -12,8 +12,8 @@ Mame is a personal daemon that runs on your own hardware, listens on the messagi
 
 It's not a chatbot wrapper. It's a small, opinionated agent framework built on a few strong primitives:
 
-- **[pi-ai](https://github.com/badlogic/pi-mono)** for provider abstraction across 20+ LLM backends
-- **[pi-agent-core](https://github.com/badlogic/pi-mono)** for the tool-execution loop
+- **OpenRouter-first LLM client** (in-repo) — any model OpenRouter serves, no client-side catalog; plus any OpenAI-compatible endpoint via `MAME_LLM_BASE_URL` / `MAME_LLM_API_KEY`
+- **Owned agent loop** — tool execution, retries, and structured output without a third-party agent SDK
 - **SQLite + [FTS5](https://sqlite.org/fts5.html) + [sqlite-vec](https://github.com/asg017/sqlite-vec)** for hybrid keyword + semantic memory
 - **[@modelcontextprotocol/sdk](https://github.com/modelcontextprotocol/typescript-sdk)** for the embedded MCP server that lets Mame orchestrate other agents
 - **systemd + systemd-creds** for supervision and at-rest credential encryption (on Linux)
@@ -47,8 +47,8 @@ The whole thing is small enough to fit in your head and hackable enough to chang
                  └────────────────┘
                          │
                 ┌────────▼────────┐
-                │  pi-agent-core  │   ←── Agent loop
-                │   Agent loop    │       Tool execution
+                │  in-repo loop   │   ←── Agent loop
+                │                 │       Tool execution
                 │                 │       RRF-fused recall
                 └────────┬────────┘
                          │ tools
@@ -171,7 +171,7 @@ Then pre-authorize the tools you want spawned Claude Code processes to use witho
 - **Linux with systemd** for the recommended deployment; macOS works for dev
 - **Claude Code** (installed via `npm install -g @anthropic-ai/claude-code`) for the `claude_code` tool — optional, but you lose the coding orchestration without it
 - **[agent-browser](https://github.com/vercel-labs/agent-browser)** for the `browser` tool — optional
-- **API key** for at least one of: OpenRouter, Anthropic, or Google AI (via pi-ai, which supports 20+ providers natively)
+- **API key** for OpenRouter (`OPENROUTER_API_KEY`), or `MAME_LLM_BASE_URL` + `MAME_LLM_API_KEY` for any OpenAI-compatible endpoint. Anthropic and Google models are reached as `openrouter/anthropic/...` and `openrouter/google/...`.
 
 ## Quick start
 
@@ -230,7 +230,7 @@ soul: "SOUL-Mame.md"
 language: "en"
 models:
   default: openrouter/qwen/qwen3.5-plus-02-15
-  heartbeat: google/gemini-3.1-flash-lite-preview
+  heartbeat: openrouter/google/gemini-2.5-flash
 tools:
   - browser
   - web_search
@@ -278,20 +278,26 @@ signal:
 
 ## Model routing
 
-Via pi-ai. Any model in any of its supported providers (Anthropic, OpenRouter, OpenAI, Google, Groq, Cerebras, Mistral, Bedrock, Vercel AI Gateway, and more) works out of the box.
+OpenRouter-first. There is **no client-side model catalog** — Mame sends whatever id you name and surfaces the provider's error verbatim if it's rejected. New models work the day OpenRouter ships them.
 
 ```yaml
 models:
   default: openrouter/qwen/qwen3.5-plus-02-15  # Primary conversation model
-  heartbeat: google/gemini-3.1-flash-lite-preview  # Scheduled tasks
-  complex: anthropic/claude-opus-4-5  # (Optional) escalation
+  heartbeat: openrouter/google/gemini-2.5-flash  # Scheduled tasks
+  complex: openrouter/anthropic/claude-opus-4-5  # (Optional) escalation
 ```
 
-The first path segment is the provider name; the rest is the model ID within that provider. API keys come from the vault (via `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, etc.) and are loaded into `process.env` at daemon startup.
+Format: `openrouter/<provider>/<model>` is sent to `https://openrouter.ai/api/v1` with `OPENROUTER_API_KEY`; the model id on the wire is `<provider>/<model>` (e.g. `openrouter/x-ai/grok-4.5` → `x-ai/grok-4.5`).
+
+Direct `google/*` and `anthropic/*` ids were removed in 0.4.0. Use `openrouter/google/...` and `openrouter/anthropic/...`, or point any OpenAI-compatible endpoint at Mame with `MAME_LLM_BASE_URL` + `MAME_LLM_API_KEY` (the full model string is sent as-is).
+
+`thinkingLevel` (`off` / `low` / `medium` / `high`) maps to OpenRouter's `reasoning.effort`. `"off"` omits the field. There is no catalog flag to auto-enable reasoning — models that require it (MiniMax M2.7, DeepSeek R1, etc.) need `thinkingLevel` set explicitly on the persona.
+
+API keys come from the vault and are loaded into `process.env` at daemon startup.
 
 ## Heartbeat scheduler
 
-Natural-language scheduling defined in `~/.mame/HEARTBEAT.md`. Parsed once by the LLM using pi-ai's **structured output** (via a `submit_schedule` tool with a TypeBox schema) so the model can't hallucinate entries. Uses [croner](https://github.com/Hexagon/croner) for the actual cron firing.
+Natural-language scheduling defined in `~/.mame/HEARTBEAT.md`. Parsed once by the LLM using **structured output** (a forced `submit_schedule` tool with a TypeBox schema) so the model can't hallucinate entries. Uses [croner](https://github.com/Hexagon/croner) for the actual cron firing.
 
 ```markdown
 ## Every morning at 7:30 — DAILY REPORT (always send)
@@ -424,8 +430,7 @@ curl http://localhost:3848/health
 
 ## Dependencies
 
-- **[@mariozechner/pi-ai](https://github.com/badlogic/pi-mono)** — provider abstraction across 20+ LLM backends
-- **[@mariozechner/pi-agent-core](https://github.com/badlogic/pi-mono)** — agent loop with tool execution, retry, streaming events
+- **[@sinclair/typebox](https://github.com/sinclairzx81/typebox)** — JSON Schema for structured output (heartbeat schedule parse, onboarding tools)
 - **[@modelcontextprotocol/sdk](https://github.com/modelcontextprotocol/typescript-sdk)** — MCP HTTP server + client
 - **[sqlite-vec](https://github.com/asg017/sqlite-vec)** — vector similarity search as a SQLite extension
 - **[@xenova/transformers](https://github.com/xenova/transformers.js)** — local embedding model (~23MB, no API calls)
