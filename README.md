@@ -243,7 +243,7 @@ discord:
   channelMap:
     "1234567890": null
 telegram:
-  userIds: [123456789]
+  userIds: [123456789]   # numeric Telegram user IDs; quoted strings also accepted
 ```
 
 Bot token lives in the vault as `global/TELEGRAM_BOT_TOKEN` (create a bot with [@BotFather](https://t.me/BotFather)). Config:
@@ -342,6 +342,10 @@ Wants=network-online.target
 Type=simple
 User=mame
 Group=mame
+# Optional: only needed when more than one persona exists. The persona name
+# is the filename in ~/.mame/personas/ (onboarding names it after your agent,
+# e.g. Mame.yml → MAME_PERSONA=Mame). With exactly one persona file, the
+# daemon auto-discovers it and this line can be omitted.
 Environment=MAME_PERSONA=default
 WorkingDirectory=/opt/mame
 ExecStart=/usr/bin/node /opt/mame/dist/index.js

@@ -198,7 +198,7 @@ discord:
 
 telegram:
   userIds:
-    - USER_TELEGRAM_ID
+    - USER_TELEGRAM_ID   # bare number, NOT quoted
 
 signal:
   userNumbers:

@@ -1,6 +1,8 @@
 // src/index.ts — Main entry point for the Mame daemon
 
-import { loadConfig, loadPersona } from "./config.js";
+import fs from "fs";
+import path from "path";
+import { loadConfig, loadPersona, MAME_HOME } from "./config.js";
 import { Gateway } from "./gateway.js";
 import { HeartbeatScheduler } from "./heartbeat.js";
 import { Vault } from "./vault.js";
@@ -39,8 +41,26 @@ async function main(): Promise<void> {
     personaName = personaArg.includes("=")
       ? personaArg.split("=")[1]
       : process.argv[idx + 1];
+  } else if (process.env.MAME_PERSONA) {
+    personaName = process.env.MAME_PERSONA;
   } else {
-    personaName = process.env.MAME_PERSONA || "default";
+    // No explicit persona: if exactly one persona file exists, use it —
+    // onboarding names the persona after the agent (e.g. Mame.yml), so a
+    // hardcoded "default" fallback would miss it on every fresh install.
+    const personasDir = path.join(MAME_HOME, "personas");
+    const personaFiles = fs.existsSync(personasDir)
+      ? fs.readdirSync(personasDir).filter((f) => f.endsWith(".yml"))
+      : [];
+    if (personaFiles.length === 1) {
+      personaName = personaFiles[0].replace(/\.yml$/, "");
+    } else if (personaFiles.length === 0) {
+      throw new Error(`No persona files in ${personasDir} — run: mame init`);
+    } else {
+      throw new Error(
+        `Multiple personas found (${personaFiles.map((f) => f.replace(/\.yml$/, "")).join(", ")}) — ` +
+          `pick one with --persona <name> or MAME_PERSONA.`
+      );
+    }
   }
 
   log.info({ persona: personaName }, "Starting Mame daemon");

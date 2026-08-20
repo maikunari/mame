@@ -115,7 +115,9 @@ export const PersonaConfigSchema = z.object({
     .optional(),
   line: z.object({ userIds: z.array(z.string()) }).optional(),
   signal: z.object({ userNumbers: z.array(z.string()) }).optional(),
-  telegram: z.object({ userIds: z.array(z.number().int()) }).optional(),
+  // coerce: YAML authors (and the onboarding model) often quote the ID;
+  // "7856945624" and 7856945624 must both validate.
+  telegram: z.object({ userIds: z.array(z.coerce.number().int()) }).optional(),
 });
 
 // ---------------------------------------------------------------------------
