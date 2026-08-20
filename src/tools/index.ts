@@ -16,6 +16,7 @@ import pRetry, { AbortError } from "p-retry";
 import type { Turn } from "../agent.js";
 import type { ToolDefinition } from "../model-router.js";
 import { askApproval } from "../ask-human-state.js";
+import { isTransientError } from "../llm/errors.js";
 
 export interface ToolContext {
   turn: Turn;
@@ -52,24 +53,7 @@ export async function loadTools(): Promise<void> {
   await import("./x.js");
 }
 
-// ---------------------------------------------------------------------------
-// Transient error detection — shared between the legacy withRetry() path and
-// the new p-retry-based path in getAgentTools().
-// ---------------------------------------------------------------------------
-
-function isTransientError(error: unknown): boolean {
-  if (error instanceof Error) {
-    const msg = error.message.toLowerCase();
-    if (msg.includes("timeout") || msg.includes("econnreset") || msg.includes("econnrefused")) {
-      return true;
-    }
-  }
-  if (typeof error === "object" && error !== null && "status" in error) {
-    const status = (error as { status: number }).status;
-    return status === 429 || status === 503 || status === 502 || status === 504;
-  }
-  return false;
-}
+export { isTransientError };
 
 // ---------------------------------------------------------------------------
 // Approval gate — enforcement for ToolHandler.requiresApproval.
