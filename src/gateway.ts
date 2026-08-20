@@ -1,4 +1,4 @@
-// src/gateway.ts — Discord + LINE + Signal + webhooks + TUI
+// src/gateway.ts — Discord + LINE + Signal + Telegram + webhooks + TUI
 
 import { Client, GatewayIntentBits, type TextChannel } from "discord.js";
 import { messagingApi, middleware } from "@line/bot-sdk";
@@ -25,6 +25,18 @@ import { listRenderedIssues } from "./magazine/render.js";
 import { PUBLIC_DIR } from "./magazine/state.js";
 
 const log = childLogger("gateway");
+
+interface TelegramUpdate {
+  update_id: number;
+  message?: {
+    message_id: number;
+    from?: { id: number };
+    chat: { id: number; type: string };
+    text?: string;
+    caption?: string;
+    photo?: { file_id: string }[];
+  };
+}
 
 export function splitMessage(text: string, maxLen: number): string[] {
   if (text.length <= maxLen) return [text];
@@ -70,6 +82,8 @@ export class Gateway {
   private thinkingOverrides = new Map<string, "off" | "low" | "medium" | "high">();
   // Shared secret required on /webhook/* POSTs (loaded in startWebhooks)
   private webhookSecret: string | null = null;
+  private telegramToken: string | null = null;
+  private telegramPolling = false;
 
   constructor(config: MameConfig, persona: PersonaConfig, vault: Vault) {
     this.config = config;
@@ -93,6 +107,9 @@ export class Gateway {
     }
     if (this.config.signal?.enabled && this.persona.signal) {
       await this.startSignal();
+    }
+    if (this.config.telegram?.enabled && this.persona.telegram) {
+      await this.startTelegram();
     }
     await this.startWebhooks();
     this.startTUI();
@@ -399,6 +416,158 @@ export class Gateway {
     log.info({ number: signalNumber }, `Signal connected as ${signalNumber}`);
   }
 
+  // --- Telegram (long-polling) ---
+  private async telegramApi(
+    method: string,
+    body?: Record<string, unknown>,
+    init?: { signal?: AbortSignal }
+  ): Promise<{ ok: boolean; result?: unknown; description?: string }> {
+    const token = this.telegramToken;
+    if (!token) throw new Error("Telegram token not set");
+    const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body ?? {}),
+      signal: init?.signal,
+    });
+    return (await res.json()) as { ok: boolean; result?: unknown; description?: string };
+  }
+
+  private async telegramSend(chatId: string, text: string): Promise<void> {
+    const data = await this.telegramApi("sendMessage", { chat_id: chatId, text });
+    if (!data.ok) {
+      const description = data.description || "unknown error";
+      log.error({ description, chatId }, "Telegram sendMessage failed");
+      throw new Error(`Telegram sendMessage failed: ${description}`);
+    }
+  }
+
+  private async startTelegram(): Promise<void> {
+    const token = await this.vault.get("global", "TELEGRAM_BOT_TOKEN");
+    if (!token) {
+      log.error("TELEGRAM_BOT_TOKEN not found in vault — Telegram will not start");
+      return;
+    }
+    this.telegramToken = token;
+
+    try {
+      const me = await this.telegramApi("getMe");
+      if (!me.ok || !me.result || typeof me.result !== "object") {
+        log.error({ description: me.description }, "Telegram getMe failed — Telegram will not start");
+        this.telegramToken = null;
+        return;
+      }
+      const username = (me.result as { username?: string }).username || "unknown";
+      log.info({ user: username }, `Telegram connected as @${username}`);
+    } catch (err) {
+      log.error({ err: String(err) }, "Telegram getMe failed — Telegram will not start");
+      this.telegramToken = null;
+      return;
+    }
+
+    this.telegramPolling = true;
+    void this.pollTelegram();
+  }
+
+  private async pollTelegram(): Promise<void> {
+    let lastUpdateId = 0;
+    while (this.telegramPolling) {
+      try {
+        const data = await this.telegramApi(
+          "getUpdates",
+          {
+            timeout: 50,
+            offset: lastUpdateId + 1,
+            allowed_updates: ["message"],
+          },
+          { signal: AbortSignal.timeout(60_000) }
+        );
+        if (!data.ok || !Array.isArray(data.result)) {
+          log.warn({ description: data.description }, "Telegram getUpdates failed");
+          await new Promise((r) => setTimeout(r, 5000));
+          continue;
+        }
+        for (const update of data.result as TelegramUpdate[]) {
+          lastUpdateId = Math.max(lastUpdateId, update.update_id);
+          try {
+            await this.handleTelegramUpdate(update);
+          } catch (err) {
+            log.error({ err: String(err) }, "Telegram update handler failed");
+          }
+        }
+      } catch (err) {
+        log.warn({ err: String(err) }, "Telegram poll error");
+        await new Promise((r) => setTimeout(r, 5000));
+      }
+    }
+  }
+
+  private async handleTelegramUpdate(update: TelegramUpdate): Promise<void> {
+    const msg = update.message;
+    if (!msg || msg.chat.type !== "private") return;
+
+    const userIds = this.persona.telegram?.userIds || [];
+    if (!msg.from || !userIds.includes(msg.from.id)) return;
+
+    const chatId = String(msg.chat.id);
+    const project = this.config.telegram?.chatMap?.[chatId] || undefined;
+
+    if (msg.text && hasPendingQuestion("telegram", chatId)) {
+      const delivered = provideAnswer("telegram", chatId, msg.text);
+      if (delivered) {
+        await this.telegramSend(
+          chatId,
+          "📨 Forwarded your answer to the running task. I'll let you know when it's done."
+        );
+        return;
+      }
+    }
+
+    const hasPhoto = Array.isArray(msg.photo) && msg.photo.length > 0;
+    if (!msg.text && !hasPhoto) return;
+
+    let text = msg.text || "";
+    let imageUrls: string[] | undefined;
+
+    if (hasPhoto) {
+      // Largest size is last. The file URL embeds the bot token and is
+      // passed to the model provider for fetching, same trust model as
+      // Discord CDN attachment URLs.
+      const largest = msg.photo![msg.photo!.length - 1];
+      try {
+        const file = await this.telegramApi("getFile", { file_id: largest.file_id });
+        const filePath =
+          file.ok && file.result && typeof file.result === "object"
+            ? (file.result as { file_path?: string }).file_path
+            : undefined;
+        if (filePath) {
+          imageUrls = [`https://api.telegram.org/file/bot${this.telegramToken}/${filePath}`];
+        } else {
+          log.warn({ description: file.description }, "Telegram getFile failed");
+        }
+      } catch (err) {
+        log.warn({ err: String(err) }, "Telegram getFile failed");
+      }
+      text = msg.caption || "";
+    }
+
+    await this.telegramApi("sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
+    const typingInterval = setInterval(() => {
+      this.telegramApi("sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
+    }, 4000);
+
+    try {
+      const turn = this.buildTurn(text, "telegram", project, undefined, undefined, chatId);
+      if (imageUrls && imageUrls.length > 0) turn.imageUrls = imageUrls;
+      const reply = await think(turn);
+      for (const chunk of splitMessage(reply, 4096)) {
+        await this.telegramSend(chatId, chunk);
+      }
+    } finally {
+      clearInterval(typingInterval);
+    }
+  }
+
   // --- Webhooks (New Relic, GitHub, AgentMail) ---
   private async startWebhooks(): Promise<void> {
     this.webhookServer.get("/health", (_req, res) => {
@@ -621,6 +790,7 @@ export class Gateway {
           discord: this.discord?.isReady() || false,
           line: !!this.line,
           signal: !!this.signal,
+          telegram: !!this.telegramToken,
         }, null, 2));
         break;
       case "memory": {
@@ -653,6 +823,7 @@ export class Gateway {
         console.log(`  Persona: ${this.persona.name}`);
         console.log(`  Discord: ${this.discord?.isReady() ? "✅ connected" : "❌ not connected"}`);
         console.log(`  LINE: ${this.line ? "✅ configured" : "❌ not configured"}`);
+        console.log(`  Telegram: ${this.telegramToken ? "✅ connected" : "❌ not connected"}`);
         console.log(`  Webhook: ✅ port ${this.config.webhook?.port || 3847}`);
         console.log(`  Memory: ✅ ${(await memoryStats()).total} memories`);
         break;
@@ -692,6 +863,24 @@ export class Gateway {
           }
         } catch (err) {
           log.error({ err: String(err) }, "Discord notify failed");
+        }
+      }
+    }
+
+    // Fallback to Telegram
+    if (this.telegramToken) {
+      const chatMap = this.config.telegram?.chatMap || {};
+      const chatId = project
+        ? Object.entries(chatMap).find(([, p]) => p === project)?.[0]
+        : this.config.telegram?.defaultChatId;
+      if (chatId) {
+        try {
+          for (const chunk of splitMessage(message, 4096)) {
+            await this.telegramSend(chatId, chunk);
+          }
+          return;
+        } catch (err) {
+          log.error({ err: String(err) }, "Telegram notify failed");
         }
       }
     }
