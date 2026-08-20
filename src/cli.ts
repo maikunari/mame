@@ -222,6 +222,7 @@ async function main(): Promise<void> {
             soulFile: personaConfig.soul,
             model: personaConfig.models.default,
             tools: personaConfig.tools,
+            thinkingLevel: personaConfig.thinkingLevel,
           });
 
           console.log(`\n${reply}\n`);

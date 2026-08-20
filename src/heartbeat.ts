@@ -1,36 +1,16 @@
-// src/heartbeat.ts — Cron scheduler backed by pi-ai structured output + croner.
+// src/heartbeat.ts — Cron scheduler backed by structured output + croner.
 //
-// Evening 3 of the pi-ai migration. What changed:
-//
-// - parseSchedule() now uses pi-agent-core's Agent class with a single
-//   "submit_schedule" tool whose TypeBox schema forces the model to return
-//   entries matching an exact shape. Replaces the old freeform-JSON-in-text
-//   approach that had two failure modes:
-//     1. `no JSON array found` when the model wrapped output in prose
-//     2. Silent hallucination of phantom entries from explanatory prose
-//        (e.g. a "system monitoring" entry that fired every minute in prod)
-//
-// - node-cron → croner. Same pattern strings, better DST handling, TS-native
-//   types, smaller install.
-//
-// Public API (start, loadSchedule, listEntries, runNow) is unchanged —
-// callers in index.ts and cli.ts don't need to change.
+// parseSchedule() forces a submit_schedule tool call whose TypeBox schema
+// shapes the entries. Public API (start, loadSchedule, listEntries, runNow)
+// is unchanged.
 
 import fs from "fs";
 import path from "path";
 import { Cron } from "croner";
-import { Agent, type AgentTool } from "@mariozechner/pi-agent-core";
-import {
-  Type,
-  getModel,
-  type Api,
-  type KnownProvider,
-  type Model,
-  type Static,
-} from "@mariozechner/pi-ai";
+import { Type, type Static } from "@sinclair/typebox";
 import { think, type Turn } from "./agent.js";
 import { MAME_HOME, type PersonaConfig, type MameConfig } from "./config.js";
-import { parseModelString } from "./model-router.js";
+import { runAgentLoop, type LoopTool } from "./llm/loop.js";
 import { childLogger } from "./logger.js";
 
 const log = childLogger("heartbeat");
@@ -42,8 +22,7 @@ interface HeartbeatEntry {
 }
 
 // Schema for structured output — the schedule parser's model is forced to
-// call submit_schedule with an array matching this shape. Validation is
-// handled by pi-agent-core via TypeBox + AJV.
+// call submit_schedule with an array matching this shape.
 const ScheduleEntrySchema = Type.Object({
   cron: Type.String({
     description:
@@ -68,42 +47,41 @@ const ScheduleSchema = Type.Object({
 
 type ScheduleSchemaType = Static<typeof ScheduleSchema>;
 
-// --------------------------------------------------------------------------
-// Testable parser core — accepts a pre-resolved pi-ai Model so offline tests
-// can inject a faux-registered model without going through pi-ai's static
-// getModel() catalog. The HeartbeatScheduler method below is a thin wrapper
-// that handles model-string resolution via the persona config.
-// --------------------------------------------------------------------------
+function isValidEntry(e: unknown): e is ScheduleSchemaType["entries"][number] {
+  if (e === null || typeof e !== "object") return false;
+  const o = e as Record<string, unknown>;
+  if (typeof o.cron !== "string" || typeof o.prompt !== "string") return false;
+  if (o.project !== null && o.project !== undefined && typeof o.project !== "string") return false;
+  return true;
+}
+
 export async function parseScheduleWithModel(
-  piModel: Model<Api>,
+  model: string,
   markdown: string
 ): Promise<HeartbeatEntry[]> {
   let captured: HeartbeatEntry[] | null = null;
 
-  const submitTool: AgentTool<typeof ScheduleSchema> = {
+  const submitTool: LoopTool = {
     name: "submit_schedule",
-    label: "submit_schedule",
     description:
       "Submit the parsed schedule entries extracted from the document. Call this exactly once with all valid schedule entries you found. If the document contains no scheduled tasks, call it with an empty entries array.",
-    parameters: ScheduleSchema,
-    execute: async (_toolCallId, params: ScheduleSchemaType) => {
-      captured = params.entries.map((e) => ({
+    parameters: ScheduleSchema as unknown as Record<string, unknown>,
+    execute: async (params: Record<string, unknown>) => {
+      const entries = (params as ScheduleSchemaType).entries;
+      if (!Array.isArray(entries) || !entries.every(isValidEntry)) {
+        log.error({ params }, "Schedule parser received malformed entries");
+        captured = [];
+        return "malformed entries";
+      }
+      captured = entries.map((e) => ({
         cron: e.cron,
         prompt: e.prompt,
-        // AJV coerces Type.Union([String, Null]) nulls to "" in some
-        // provider paths; treat empty strings as null so downstream code
-        // sees the same "no project scope" sentinel regardless of model.
+        // Some providers coerce Type.Union([String, Null]) nulls to "";
+        // treat empty strings as null so downstream code sees the same
+        // "no project scope" sentinel regardless of model.
         project: e.project && e.project.length > 0 ? e.project : null,
       }));
-      return {
-        content: [
-          {
-            type: "text",
-            text: `Captured ${params.entries.length} schedule entries.`,
-          },
-        ],
-        details: params,
-      };
+      return `Captured ${entries.length} schedule entries.`;
     },
   };
 
@@ -126,30 +104,26 @@ Common pattern translations:
 - "every hour" → "0 * * * *"
 - "weekdays at 8 AM" → "0 8 * * 1-5"`;
 
-  const agent = new Agent({
-    initialState: {
-      systemPrompt,
-      model: piModel,
-      tools: [submitTool as AgentTool<any>],
-      thinkingLevel: "off",
-      messages: [],
-    },
-  });
-
   try {
-    await agent.prompt(
-      `Parse this schedule document and call submit_schedule with the extracted entries:\n\n${markdown}`
-    );
+    await runAgentLoop({
+      model,
+      system: systemPrompt,
+      messages: [
+        {
+          role: "user",
+          content: `Parse this schedule document and call submit_schedule with the extracted entries:\n\n${markdown}`,
+        },
+      ],
+      tools: [submitTool],
+      thinkingLevel: "off",
+      toolChoice: { type: "function", function: { name: "submit_schedule" } },
+      maxIterations: 2,
+    });
   } catch (err) {
     log.error(
       { err: err instanceof Error ? err.message : String(err) },
       "Schedule parser threw"
     );
-    return [];
-  }
-
-  if (agent.state.errorMessage) {
-    log.error({ err: agent.state.errorMessage }, "Schedule parser error");
     return [];
   }
 
@@ -241,6 +215,7 @@ export class HeartbeatScheduler {
               soulFile: this.persona.soul,
               model: this.persona.models.heartbeat || this.persona.models.default,
               tools: this.persona.tools,
+              thinkingLevel: this.persona.thinkingLevel,
             };
 
             const reply = await think(turn);
@@ -348,24 +323,7 @@ export class HeartbeatScheduler {
 
   private async parseSchedule(markdown: string): Promise<HeartbeatEntry[]> {
     const modelStr = this.persona.models.heartbeat || this.persona.models.default;
-    const route = parseModelString(modelStr);
-
-    let piModel;
-    try {
-      piModel = getModel(route.backend as KnownProvider as any, route.modelId as any);
-    } catch (err) {
-      log.error(
-        { model: modelStr, err: err instanceof Error ? err.message : String(err) },
-        "Model lookup failed"
-      );
-      return [];
-    }
-    if (!piModel) {
-      log.error({ model: modelStr }, "Model not registered in pi-ai catalog");
-      return [];
-    }
-
-    return parseScheduleWithModel(piModel, markdown);
+    return parseScheduleWithModel(modelStr, markdown);
   }
 
   // List the parsed schedule entries (for CLI inspection)
@@ -398,6 +356,7 @@ export class HeartbeatScheduler {
         soulFile: this.persona.soul,
         model: this.persona.models.heartbeat || this.persona.models.default,
         tools: this.persona.tools,
+        thinkingLevel: this.persona.thinkingLevel,
       };
 
       const reply = await think(turn);

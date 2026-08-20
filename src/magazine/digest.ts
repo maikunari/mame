@@ -14,15 +14,8 @@
 // LLM model: persona.models.complex if set, else persona.models.default.
 
 import fs from "fs";
-import {
-  completeSimple,
-  getModel,
-  type Context,
-  type KnownProvider,
-  type AssistantMessage,
-} from "@mariozechner/pi-ai";
 import { loadConfig, loadPersona, type PersonaConfig } from "../config.js";
-import { parseModelString } from "../model-router.js";
+import { chat } from "../llm/client.js";
 import {
   archiveStats,
   issueJsonPath,
@@ -150,10 +143,10 @@ export async function generateDailyDigest(opts: GenerateOptions = {}): Promise<G
     throw new Error(`No raw bookmarks found for ${date} at ${rawJsonlPath(date)}. Run ingest first.`);
   }
 
-  const piModel = resolveModel(persona);
+  const model = resolveModel(persona);
 
   // 1. Per-item summarization (parallel)
-  const summarized = await summarizeItems(records, piModel);
+  const summarized = await summarizeItems(records, model);
 
   // 2. Group into sections by folder
   const sections = groupIntoSections(summarized);
@@ -168,10 +161,10 @@ export async function generateDailyDigest(opts: GenerateOptions = {}): Promise<G
   const rest: IssueItemWithFolder[] = flatItems.slice(1);
 
   // 3. Old Gold
-  const oldGold = await pickAndExplainOldGold(records, summarized, piModel);
+  const oldGold = await pickAndExplainOldGold(records, summarized, model);
 
   // 4. Signal headline
-  const signal = await generateSignal(summarized, piModel);
+  const signal = await generateSignal(summarized, model);
 
   // 5. Stats + masthead
   const archive = archiveStats();
@@ -224,29 +217,8 @@ export async function generateDailyDigest(opts: GenerateOptions = {}): Promise<G
 // LLM helpers
 // ---------------------------------------------------------------------------
 
-interface PiModel {
-  api: unknown;
-  provider: unknown;
-  id: unknown;
-  reasoning?: boolean;
-}
-
-function resolveModel(persona: PersonaConfig): ReturnType<typeof getModel> {
-  const modelString = persona.models.complex ?? persona.models.default;
-  const route = parseModelString(modelString);
-  // Cast through unknown — pi-ai's KnownProvider is a string-literal union we
-  // don't enumerate here, and parseModelString already validates the prefix.
-  const model = getModel(route.backend as unknown as KnownProvider, route.modelId as never);
-  if (!model) throw new Error(`Model not found in pi-ai catalog: ${modelString}`);
-  return model;
-}
-
-function extractText(response: AssistantMessage): string {
-  const parts: string[] = [];
-  for (const block of response.content) {
-    if (block.type === "text") parts.push(block.text);
-  }
-  return parts.join("\n").trim();
+function resolveModel(persona: PersonaConfig): string {
+  return persona.models.complex ?? persona.models.default;
 }
 
 /**
@@ -308,32 +280,34 @@ function parseMarkdownSummaryPair(
 }
 
 async function llmJson<T>(
-  piModel: ReturnType<typeof getModel>,
+  model: string,
   systemPrompt: string,
   userPrompt: string,
   hint: string,
   maxTokens: number = 800
 ): Promise<T> {
-  const ctx: Context = {
-    systemPrompt,
-    messages: [{ role: "user", content: [{ type: "text", text: userPrompt }], timestamp: Date.now() }],
-  };
-  const response = await completeSimple(piModel, ctx, { maxTokens });
-  return parseJsonResponse<T>(extractText(response), hint);
+  const response = await chat({
+    model,
+    system: systemPrompt,
+    messages: [{ role: "user", content: userPrompt }],
+    maxTokens,
+  });
+  return parseJsonResponse<T>((response.content ?? "").trim(), hint);
 }
 
 async function llmText(
-  piModel: ReturnType<typeof getModel>,
+  model: string,
   systemPrompt: string,
   userPrompt: string,
   maxTokens: number = 200
 ): Promise<string> {
-  const ctx: Context = {
-    systemPrompt,
-    messages: [{ role: "user", content: [{ type: "text", text: userPrompt }], timestamp: Date.now() }],
-  };
-  const response = await completeSimple(piModel, ctx, { maxTokens });
-  return extractText(response);
+  const response = await chat({
+    model,
+    system: systemPrompt,
+    messages: [{ role: "user", content: userPrompt }],
+    maxTokens,
+  });
+  return (response.content ?? "").trim();
 }
 
 // ---------------------------------------------------------------------------
@@ -366,7 +340,7 @@ Example output (this is the EXACT format — nothing else):
 
 async function summarizeItems(
   records: IngestRecord[],
-  piModel: ReturnType<typeof getModel>
+  model: string
 ): Promise<SummarizedItem[]> {
   const results: SummarizedItem[] = new Array(records.length);
 
@@ -375,14 +349,15 @@ async function summarizeItems(
     SUMMARIZE_CONCURRENCY,
     async ({ r, idx }) => {
       const userPrompt = buildItemPrompt(r);
-      const ctx: Context = {
-        systemPrompt: SUMMARIZE_SYSTEM,
-        messages: [{ role: "user", content: [{ type: "text", text: userPrompt }], timestamp: Date.now() }],
-      };
       let raw = "";
       try {
-        const response = await completeSimple(piModel, ctx, { maxTokens: 400 });
-        raw = extractText(response);
+        const response = await chat({
+          model,
+          system: SUMMARIZE_SYSTEM,
+          messages: [{ role: "user", content: userPrompt }],
+          maxTokens: 400,
+        });
+        raw = (response.content ?? "").trim();
 
         // Try strict JSON first.
         let parsed: { summary?: string; whyItMatters?: string };
@@ -484,7 +459,7 @@ Output STRICT JSON only — no prose around it, no markdown fences. Schema:
 async function pickAndExplainOldGold(
   records: IngestRecord[],
   summarized: SummarizedItem[],
-  piModel: ReturnType<typeof getModel>
+  model: string
 ): Promise<IssueOldGold[]> {
   const state = loadState();
   const todayIds = records.map((r) => r.id);
@@ -518,7 +493,7 @@ Pick exactly ${OLD_GOLD_TARGET} with the strongest thematic ties to today.`;
 
   let picks: Array<{ id: string; resurfaceReason: string }>;
   try {
-    picks = await llmJson(piModel, OLD_GOLD_SYSTEM, userPrompt, "old gold pick", 1200);
+    picks = await llmJson(model, OLD_GOLD_SYSTEM, userPrompt, "old gold pick", 1200);
   } catch (err) {
     log.warn({ err: String(err) }, "Old Gold LLM call failed — returning empty");
     return [];
@@ -571,7 +546,7 @@ Output ONLY the headline. No JSON. No markdown.`;
 
 async function generateSignal(
   summarized: SummarizedItem[],
-  piModel: ReturnType<typeof getModel>
+  model: string
 ): Promise<string> {
   const items = summarized
     .slice(0, 12)
@@ -584,7 +559,7 @@ ${items}
 Write the signal headline.`;
 
   try {
-    const text = await llmText(piModel, SIGNAL_SYSTEM, userPrompt, 100);
+    const text = await llmText(model, SIGNAL_SYSTEM, userPrompt, 100);
     return text.replace(/^["']|["']$/g, "").trim().slice(0, 200);
   } catch (err) {
     log.warn({ err: String(err) }, "Signal LLM call failed — using fallback");

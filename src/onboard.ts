@@ -20,15 +20,9 @@ import readline from "readline";
 import { execFileSync } from "child_process";
 import { MAME_HOME } from "./config.js";
 import { Vault } from "./vault.js";
-import { Agent, type AgentTool } from "@mariozechner/pi-agent-core";
-import {
-  Type,
-  getModel,
-  type KnownProvider,
-  type Static,
-  type TextContent,
-} from "@mariozechner/pi-ai";
-import { parseModelString } from "./model-router.js";
+import { Type, type Static } from "@sinclair/typebox";
+import { runAgentLoop, type LoopTool } from "./llm/loop.js";
+import type { LlmMessage } from "./llm/types.js";
 
 // --- Onboarding prompt for Signal users (simpler — no platform setup questions) ---
 const SIGNAL_ONBOARDING_PROMPT = `You are setting up a new Mame agent for someone who just messaged you on Signal.
@@ -212,7 +206,7 @@ Only include the platform sections the user actually chose — omit the others e
 Show the user what you've generated and ask for confirmation before saving.`;
 
 // --------------------------------------------------------------------------
-// AgentTool definitions for onboarding. Unlike the main tool registry in
+// LoopTool definitions for onboarding. Unlike the main tool registry in
 // src/tools/, these are defined inline and only exist for the duration of
 // an onboarding session. They close over send() so they can report progress
 // to the user as files get written.
@@ -238,59 +232,50 @@ const UpdateConfigParams = Type.Object({
   persona_name: Type.String({ description: "The lowercase persona name (matches the persona yml filename)" }),
 });
 
-function getOnboardingAgentTools(
+function getOnboardingLoopTools(
   channel: "cli" | "signal",
   vault: Vault,
   send: (text: string) => Promise<void>,
   signalNumber?: string
-): AgentTool<any>[] {
-  const writeConfig: AgentTool<typeof WriteConfigParams> = {
+): LoopTool[] {
+  const writeConfig: LoopTool = {
     name: "write_config",
-    label: "write_config",
     description: "Write a configuration file to ~/.mame/. Use 'personas/name.yml' for persona files.",
-    parameters: WriteConfigParams,
-    execute: async (_toolCallId, params: Static<typeof WriteConfigParams>) => {
+    parameters: WriteConfigParams as unknown as Record<string, unknown>,
+    execute: async (raw: Record<string, unknown>) => {
+      const params = raw as Static<typeof WriteConfigParams>;
       const filePath = path.join(MAME_HOME, params.filename);
       fs.mkdirSync(path.dirname(filePath), { recursive: true });
       fs.writeFileSync(filePath, params.content);
       const msg = `Saved ${params.filename}`;
       await send(`  ✅ ${msg}`);
-      return {
-        content: [{ type: "text", text: msg }],
-        details: { filename: params.filename, bytes: params.content.length },
-      };
+      return msg;
     },
   };
 
-  const setSecret: AgentTool<typeof SetSecretParams> = {
+  const setSecret: LoopTool = {
     name: "set_secret",
-    label: "set_secret",
     description: "Store an encrypted secret in the vault",
-    parameters: SetSecretParams,
-    execute: async (_toolCallId, params: Static<typeof SetSecretParams>) => {
+    parameters: SetSecretParams as unknown as Record<string, unknown>,
+    execute: async (raw: Record<string, unknown>) => {
+      const params = raw as Static<typeof SetSecretParams>;
       await vault.set(params.project, params.key, params.value);
       const msg = `Stored ${params.key} for ${params.project}`;
       await send(`  ✅ ${msg}`);
-      return {
-        content: [{ type: "text", text: msg }],
-        details: { project: params.project, key: params.key },
-      };
+      return msg;
     },
   };
 
-  const tools: AgentTool<any>[] = [
-    writeConfig as AgentTool<any>,
-    setSecret as AgentTool<any>,
-  ];
+  const tools: LoopTool[] = [writeConfig, setSecret];
 
   if (channel === "signal" && signalNumber) {
-    const updateSignalProfile: AgentTool<typeof UpdateSignalProfileParams> = {
+    const updateSignalProfile: LoopTool = {
       name: "update_signal_profile",
-      label: "update_signal_profile",
       description:
         "Update the Signal display name for this agent. Call this after the user picks an agent name.",
-      parameters: UpdateSignalProfileParams,
-      execute: async (_toolCallId, params: Static<typeof UpdateSignalProfileParams>) => {
+      parameters: UpdateSignalProfileParams as unknown as Record<string, unknown>,
+      execute: async (raw: Record<string, unknown>) => {
+        const params = raw as Static<typeof UpdateSignalProfileParams>;
         try {
           execFileSync(
             "signal-cli",
@@ -299,10 +284,7 @@ function getOnboardingAgentTools(
           );
           const msg = `Signal profile name updated to "${params.name}"`;
           await send(`  ✅ ${msg}`);
-          return {
-            content: [{ type: "text", text: msg }],
-            details: { name: params.name },
-          };
+          return msg;
         } catch (err) {
           const errMsg = `Failed to update Signal profile: ${err instanceof Error ? err.message : String(err)}`;
           await send(`  ⚠️ ${errMsg}`);
@@ -311,13 +293,13 @@ function getOnboardingAgentTools(
       },
     };
 
-    const updateConfig: AgentTool<typeof UpdateConfigParams> = {
+    const updateConfig: LoopTool = {
       name: "update_config",
-      label: "update_config",
       description:
         "Add a Signal user mapping to config.yml so this user's messages are routed correctly.",
-      parameters: UpdateConfigParams,
-      execute: async (_toolCallId, params: Static<typeof UpdateConfigParams>) => {
+      parameters: UpdateConfigParams as unknown as Record<string, unknown>,
+      execute: async (raw: Record<string, unknown>) => {
+        const params = raw as Static<typeof UpdateConfigParams>;
         const configPath = path.join(MAME_HOME, "config.yml");
         let configContent = "";
         if (fs.existsSync(configPath)) {
@@ -334,44 +316,18 @@ function getOnboardingAgentTools(
         fs.writeFileSync(configPath, configContent);
         const msg = `Added Signal user ${params.user_phone} to config.yml for persona ${params.persona_name}`;
         await send(`  ✅ ${msg}`);
-        return {
-          content: [{ type: "text", text: msg }],
-          details: { user_phone: params.user_phone, persona: params.persona_name },
-        };
+        return msg;
       },
     };
 
-    tools.push(updateSignalProfile as AgentTool<any>);
-    tools.push(updateConfig as AgentTool<any>);
+    tools.push(updateSignalProfile, updateConfig);
   }
 
   return tools;
 }
 
 // --------------------------------------------------------------------------
-// Extract the most recent assistant text reply from an Agent's state.
-// Mirrors the helper in src/agent.ts — walks the transcript backwards, picks
-// the last assistant message, joins its text content blocks.
-// --------------------------------------------------------------------------
-function extractLatestAssistantText(agent: Agent): string {
-  const messages = agent.state.messages;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i];
-    if (m.role !== "assistant") continue;
-    const parts: string[] = [];
-    for (const block of m.content) {
-      if (block.type === "text") {
-        parts.push((block as TextContent).text);
-      }
-    }
-    const joined = parts.join("\n").trim();
-    if (joined) return joined;
-  }
-  return "";
-}
-
-// --------------------------------------------------------------------------
-// Generic onboarding conversation loop. Drives a pi-agent-core Agent via
+// Generic onboarding conversation loop. Drives runAgentLoop via
 // send/receive callbacks so the same logic works for CLI readline and
 // Signal messaging.
 // --------------------------------------------------------------------------
@@ -385,51 +341,35 @@ export async function runOnboardingConversation(
   signalNumber?: string,
   initialMessage?: string
 ): Promise<void> {
-  const route = parseModelString(model);
-  let piModel;
-  try {
-    piModel = getModel(route.backend as KnownProvider as any, route.modelId as any);
-  } catch (err) {
-    await send(
-      `Onboarding failed: could not resolve model ${model} (${err instanceof Error ? err.message : String(err)})`
-    );
-    return;
-  }
-  if (!piModel) {
-    await send(`Onboarding failed: model ${model} is not registered in pi-ai's catalog.`);
-    return;
-  }
-
-  const tools = getOnboardingAgentTools(channel, vault, send, signalNumber);
-
-  const agent = new Agent({
-    initialState: {
-      systemPrompt: prompt,
-      model: piModel,
-      tools,
-      thinkingLevel: "off",
-      messages: [],
-    },
-  });
+  const tools = getOnboardingLoopTools(channel, vault, send, signalNumber);
 
   // Seed the conversation — either with the first user message (Signal
   // users) or a synthetic "start the interview" prompt (CLI users).
   const firstInput = initialMessage || "Start the onboarding interview.";
+  const messages: LlmMessage[] = [{ role: "user", content: firstInput }];
 
-  try {
-    await agent.prompt(firstInput);
-  } catch (err) {
-    await send(`Onboarding error: ${err instanceof Error ? err.message : String(err)}`);
-    return;
-  }
+  const runTurn = async (): Promise<string | null> => {
+    try {
+      const result = await runAgentLoop({
+        model,
+        system: prompt,
+        messages,
+        tools,
+        thinkingLevel: "off",
+      });
+      messages.length = 0;
+      messages.push(...result.messages);
+      return result.text;
+    } catch (err) {
+      await send(`Onboarding error: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+  };
+
+  let text = await runTurn();
+  if (text === null) return;
 
   while (true) {
-    if (agent.state.errorMessage) {
-      await send(`Onboarding error: ${agent.state.errorMessage}`);
-      return;
-    }
-
-    const text = extractLatestAssistantText(agent);
     if (text) {
       await send(text);
     }
@@ -440,12 +380,9 @@ export async function runOnboardingConversation(
       return;
     }
 
-    try {
-      await agent.prompt(input);
-    } catch (err) {
-      await send(`Onboarding error: ${err instanceof Error ? err.message : String(err)}`);
-      return;
-    }
+    messages.push({ role: "user", content: input });
+    text = await runTurn();
+    if (text === null) return;
   }
 }
 
