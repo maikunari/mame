@@ -35,6 +35,17 @@ async function main(): Promise<void> {
       if (isPersona) {
         console.log("Adding a new persona...\n");
       }
+      // Load vault secrets into env so the onboarding model call can find
+      // its API key — same pattern as chat/heartbeat. Skipped if
+      // MAME_MASTER_KEY isn't set (secrets come from systemd-creds or the
+      // calling shell then).
+      if (Vault.isAvailable()) {
+        const initVault = new Vault();
+        const globalSecrets = await initVault.getAll("global");
+        for (const [key, value] of Object.entries(globalSecrets)) {
+          if (!process.env[key]) process.env[key] = value;
+        }
+      }
       await runOnboarding(model);
       break;
     }
