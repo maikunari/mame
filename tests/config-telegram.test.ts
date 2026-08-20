@@ -65,10 +65,21 @@ describe("PersonaConfigSchema telegram", () => {
     expect(result.data.telegram?.userIds).toEqual([123456789, 42]);
   });
 
-  it("rejects string userIds", () => {
+  it("coerces quoted string userIds to numbers", () => {
     const result = PersonaConfigSchema.safeParse({
       ...personaBase,
       telegram: { userIds: ["123456789"] },
+    });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.telegram?.userIds).toEqual([123456789]);
+    }
+  });
+
+  it("rejects non-numeric userIds", () => {
+    const result = PersonaConfigSchema.safeParse({
+      ...personaBase,
+      telegram: { userIds: ["not-a-number"] },
     });
     expect(result.success).toBe(false);
   });
