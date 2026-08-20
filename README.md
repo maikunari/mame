@@ -22,7 +22,7 @@ The whole thing is small enough to fit in your head and hackable enough to chang
 
 ## What it does
 
-- 💬 **Multi-channel messaging** — Discord and Signal, with image attachment support for multimodal vision
+- 💬 **Multi-channel messaging** — Discord, Telegram, and Signal, with image attachment support for multimodal vision
 - 🧠 **Hybrid memory** — FTS5 keyword search + vector similarity via sqlite-vec, fused with Reciprocal Rank Fusion; memories surface with timezone-explicit timestamps and natural-language queries find them by meaning, not just exact words
 - 🕑 **Temporal awareness** — knows the current wall-clock time in your timezone on every turn; handles cross-timezone scheduling (JST ↔ EST, DST-aware) without guessing
 - 📅 **Daily briefs** — morning weather + rotating theme (nature, wellness, good news, wisdom, food, culture, reflection), plus evening forecast
@@ -37,7 +37,7 @@ The whole thing is small enough to fit in your head and hackable enough to chang
 ## Architecture
 
 ```
-           Discord  │  Signal  │  CLI  │  Webhooks
+      Discord │ Telegram │ Signal │ CLI │ Webhooks
                     └────┬─────┘
                          │
                  ┌───────▼────────┐
@@ -242,6 +242,19 @@ tools:
 discord:
   channelMap:
     "1234567890": null
+telegram:
+  userIds: [123456789]
+```
+
+Bot token lives in the vault as `global/TELEGRAM_BOT_TOKEN` (create a bot with [@BotFather](https://t.me/BotFather)). Config:
+
+```yaml
+# ~/.mame/config.yml
+telegram:
+  enabled: true
+  defaultChatId: "123456789"
+  # chatMap:
+  #   "123456789": my-project
 ```
 
 ```yaml
@@ -396,10 +409,10 @@ curl http://localhost:3848/health
 
 - **Vault** — secrets stored AES-256-GCM encrypted in `~/.mame/.vault/`; decrypted into `process.env` at daemon startup using a master key that lives **only** in the systemd credential tmpfs during service runtime (never on disk in plaintext post-cutover)
 - **Secret detection** — `memory.remember()` refuses to store content matching known API key patterns (OpenAI `sk-`, Anthropic, Brave `BSA`, GitHub `ghp_`, Google `AIza`, Slack `xoxb-`, AWS `AKIA`, JWT, 64-char hex, long base64). Plus a SOUL-level rule instructing the agent to refuse even without the code guard.
-- **Tool approval (enforced in code)** — tools flagged `requiresApproval` (`bash`, `self_modify`) never execute until you approve them: the tool call pauses, an "Approval needed" prompt with the tool input arrives in your Discord/Signal channel, and only a yes-shaped reply within 5 minutes lets it run. Denials, timeouts, and channels with no human (heartbeat, webhook, CLI) all fail closed. The SOUL-level confirmation rule still applies on top.
+- **Tool approval (enforced in code)** — tools flagged `requiresApproval` (`bash`, `self_modify`) never execute until you approve them: the tool call pauses, an "Approval needed" prompt with the tool input arrives in your Discord/Telegram/Signal channel, and only a yes-shaped reply within 5 minutes lets it run. Denials, timeouts, and channels with no human (heartbeat, webhook, CLI) all fail closed. The SOUL-level confirmation rule still applies on top.
 - **Webhook auth** — `/webhook/*` requires an `X-Webhook-Secret` header (timing-safe compare) matching the vault key `global/WEBHOOK_SECRET`; with no secret configured, webhook ingestion is disabled entirely. The webhook server binds to `127.0.0.1` by default — set `MAME_BIND_HOST` explicitly (ideally behind a trusted proxy) to expose it.
 - **Localhost-only MCP server** — the embedded MCP server binds to `127.0.0.1` and is never exposed to the network
-- **Pinned answer routing** — `ask_human` questions and approval prompts are pinned to the exact Discord channel / Signal sender that dispatched the task, so a message in another channel can't answer them
+- **Pinned answer routing** — `ask_human` questions and approval prompts are pinned to the exact Discord channel / Telegram chat / Signal sender that dispatched the task, so a message in another channel can't answer them
 - **Systemd sandboxing** — `NoNewPrivileges`, `ProtectSystem=full`, `ProtectHome=read-only`, `ReadWritePaths` scoped to only `~/.mame` and the project directory
 
 ## Dependencies

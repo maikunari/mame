@@ -1,6 +1,6 @@
 # Mame まめ Documentation — v0.1.2
 
-**A minimal persistent AI agent that lives on your machine, talks to you on Discord or LINE, and gets smarter over time.**
+**A minimal persistent AI agent that lives on your machine, talks to you on Discord, Telegram, LINE, or Signal, and gets smarter over time.**
 
 ---
 
@@ -60,9 +60,11 @@ Shows all running personas, uptime, and last heartbeat.
 
 ### Talking to your agent
 
-Message your agent on **Discord**, **LINE**, or the **TUI** (terminal interface).
+Message your agent on **Discord**, **Telegram**, **LINE**, or the **TUI** (terminal interface).
 
 **Discord:** Each channel can be mapped to a project — messages in `#kantan-finance` automatically load that project's context and memories. Messages in unmapped channels use global context.
+
+**Telegram:** Create a bot with [@BotFather](https://t.me/BotFather), store the token in the vault as `global/TELEGRAM_BOT_TOKEN`, then add your numeric user ID (from [@userinfobot](https://t.me/userinfobot)) to the persona's `telegram.userIds` allowlist. Only those IDs get replies; everyone else is ignored silently. Enable the channel in `config.yml` (`telegram.enabled: true`) and set `defaultChatId` so heartbeat briefs and `ask_human` questions can reach you. The daemon long-polls `getUpdates` — no public webhook URL required.
 
 **LINE:** Perfect for Japanese-language personal assistants. Each LINE user ID can be mapped to a persona. Your wife messages Siri-chan on LINE in Japanese, you message Mame on Discord in English — same machine, different agents.
 
