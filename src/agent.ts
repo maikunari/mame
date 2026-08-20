@@ -38,7 +38,7 @@ export interface Turn {
 // Conversation buffer keyed by personaId:channel:project — last ~20 messages
 // per channel.
 const conversationBuffer = new Map<string, LlmMessage[]>();
-const MAX_BUFFER_SIZE = 20;
+export const MAX_BUFFER_SIZE = 20;
 
 function getBufferKey(turn: Turn): string {
   return `${turn.personaId}:${turn.channel}:${turn.project || "global"}`;
@@ -48,12 +48,34 @@ function getHistory(turn: Turn): LlmMessage[] {
   return conversationBuffer.get(getBufferKey(turn)) || [];
 }
 
-function setHistory(turn: Turn, messages: LlmMessage[]): void {
-  const key = getBufferKey(turn);
-  const trimmed = messages.length > MAX_BUFFER_SIZE
+/**
+ * Keep the last MAX_BUFFER_SIZE messages, then drop a leading partial
+ * assistant-tool_calls / tool-results pair so the buffer never starts
+ * with `role:"tool"` (or a dangling `tool_calls` assistant). Providers
+ * reject that shape with 400, and think() never calls setHistory on
+ * that error, so a bad trim would stick until a later slice landed clean.
+ */
+export function trimConversationHistory(messages: LlmMessage[]): LlmMessage[] {
+  let trimmed = messages.length > MAX_BUFFER_SIZE
     ? messages.slice(-MAX_BUFFER_SIZE)
-    : messages;
-  conversationBuffer.set(key, trimmed);
+    : messages.slice();
+  while (trimmed.length > 0) {
+    const first = trimmed[0];
+    if (first.role === "tool") {
+      trimmed = trimmed.slice(1);
+      continue;
+    }
+    if (first.role === "assistant" && first.tool_calls && first.tool_calls.length > 0) {
+      trimmed = trimmed.slice(1);
+      continue;
+    }
+    break;
+  }
+  return trimmed;
+}
+
+function setHistory(turn: Turn, messages: LlmMessage[]): void {
+  conversationBuffer.set(getBufferKey(turn), trimConversationHistory(messages));
 }
 
 /**
