@@ -17,6 +17,7 @@ import type { Turn } from "../agent.js";
 import type { ToolDefinition } from "../model-router.js";
 import { askApproval } from "../ask-human-state.js";
 import { isTransientError } from "../llm/errors.js";
+import type { LoopTool } from "../llm/loop.js";
 
 export interface ToolContext {
   turn: Turn;
@@ -253,6 +254,55 @@ function toolHandlerToAgentTool(
         };
       } catch (error) {
         // Unwrap AbortError for a cleaner message to the model.
+        const errMsg = error instanceof Error ? error.message : String(error);
+        console.error(`[tools] ${handler.definition.name} failed: ${errMsg}`);
+        throw new Error(errMsg);
+      }
+    },
+  };
+}
+
+export function getLoopTools(enabledTools: string[], turn: Turn): LoopTool[] {
+  return Array.from(tools.values())
+    .filter((t) => enabledTools.includes(t.definition.name))
+    .map((handler) => toolHandlerToLoopTool(handler, turn));
+}
+
+function toolHandlerToLoopTool(handler: ToolHandler, turn: Turn): LoopTool {
+  return {
+    name: handler.definition.name,
+    description: handler.definition.description,
+    parameters: handler.definition.input_schema,
+    execute: async (params: Record<string, unknown>): Promise<unknown> => {
+      const input = params ?? {};
+      try {
+        // Approval gate runs once, before the retry loop — a transient
+        // failure shouldn't re-prompt the user.
+        await enforceApproval(handler, input, turn);
+        const result = await pRetry(
+          async () => {
+            try {
+              return await handler.execute(input, { turn });
+            } catch (err) {
+              if (!isTransientError(err)) {
+                throw new AbortError(err instanceof Error ? err.message : String(err));
+              }
+              throw err;
+            }
+          },
+          {
+            retries: 2,
+            minTimeout: 1000,
+            factor: 2,
+            onFailedAttempt: ({ error, attemptNumber, retriesLeft }) => {
+              console.warn(
+                `[tools] ${handler.definition.name} transient error, attempt ${attemptNumber}, ${retriesLeft} retries left: ${error.message}`
+              );
+            },
+          }
+        );
+        return JSON.stringify(result);
+      } catch (error) {
         const errMsg = error instanceof Error ? error.message : String(error);
         console.error(`[tools] ${handler.definition.name} failed: ${errMsg}`);
         throw new Error(errMsg);
