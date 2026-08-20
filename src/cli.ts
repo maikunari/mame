@@ -662,7 +662,7 @@ async function main(): Promise<void> {
     }
 
     default:
-      console.log(`🫘 Mame v0.2.0 — Minimal Persistent Agent
+      console.log(`🫘 Mame v0.3.0 — Minimal Persistent Agent
 
 Usage:
   mame init                      First-time setup with onboarding interview
