@@ -179,7 +179,7 @@ Then pre-authorize the tools you want spawned Claude Code processes to use witho
 npx mame init
 ```
 
-Runs a conversational onboarding interview (English or Japanese) and generates config files from your answers — persona, SOUL, HEARTBEAT, and optionally Discord / Signal / webhook settings.
+Runs a conversational onboarding interview (English or Japanese) and generates config files from your answers — persona, SOUL, HEARTBEAT, and optionally Discord / Signal / webhook settings. Closed-choice questions (language, personality, platform, tools, wellness) are numbered so you can reply with just `1` or `1,3,5`; tools also accept `recommended` (memory, web_search, web_fetch, self_config) or `all`.
 
 ```bash
 npx mame start

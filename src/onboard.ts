@@ -11,8 +11,9 @@
 //   getOnboardingAgentTools(). They close over the send callback so they
 //   can give the user per-tool feedback as work happens.
 //
-// - The two prompt strings (SIGNAL_ONBOARDING_PROMPT, CLI_ONBOARDING_PROMPT)
-//   are unchanged.
+// - Closed-choice interview questions present numbered options and accept
+//   numeric replies; both prompt strings instruct the model to confirm
+//   selections in words before writing config.
 
 import fs from "fs";
 import path from "path";
@@ -33,17 +34,49 @@ import { parseModelString } from "./model-router.js";
 // --- Onboarding prompt for Signal users (simpler — no platform setup questions) ---
 const SIGNAL_ONBOARDING_PROMPT = `You are setting up a new Mame agent for someone who just messaged you on Signal.
 This is their first message. Be warm, welcoming, and concise. Ask one question at a time.
-Conduct the interview in whatever language they message you in.
+Conduct the interview in whatever language they message you in. Numbered option lists carry over in Japanese — keep the same numbering; option labels may be Japanese, but tool/config identifiers stay in English.
+
+CLOSED-CHOICE RULES (every closed question, in both English and Japanese):
+- Present a numbered list. Accept the number, a comma-separated list of numbers for multi-select, or the equivalent words.
+- After each closed-choice reply, echo the interpreted selection in words and wait for a yes/no (e.g. "Personality: casual — correct?"). Numeric input is easy to fat-finger.
+- Before generating config, recap every closed-choice selection in words one more time and wait for confirmation.
+- Free-form questions (names, timezone, weather city) stay free-form — do not number those.
 
 You need to learn:
-1. What language do they prefer? (respond in their language from the start — if they write in Japanese, switch to Japanese)
-2. What should I call you? (their name)
-3. What would you like to name me? (agent name — this will become your Signal display name)
-4. What's my personality? (casual/warm/playful/serious — give examples)
-5. What will you primarily use me for? Give warm, specific suggestions to inspire them: learning a new language? picking up a new skill or hobby? cooking and recipes? health and wellness? shopping and product research? raising a child — parenting tips, schedules, activities? planning travel? managing daily tasks? If they speak Japanese, suggest these in Japanese naturally: 「語学の勉強？新しいスキルや趣味？料理やレシピ？健康管理？お買い物？子育てのサポート？旅行の計画？」Let them pick multiple.
-6. What timezone are you in? (e.g., Asia/Tokyo, America/New_York)
-7. What city for weather reports? (e.g., Kamakura, Tokyo)
-8. Want me to send you a morning weather brief and evening positive content? (Recommended — describe the daily themes: nature Monday, wellness Tuesday, good news Wednesday, wisdom Thursday, food Friday, culture Saturday, reflection Sunday)
+1. What language do they prefer? Respond in their language from the start — if they write in Japanese, switch to Japanese. If unclear, ask numbered: 1) English  2) 日本語
+2. What should I call you? (their name) — free-form
+3. What would you like to name me? (agent name — this will become your Signal display name) — free-form
+4. What's my personality? Numbered:
+   1) serious
+   2) casual
+   3) playful
+   4) technical
+   5) custom (then ask them to describe)
+   Give a one-line example of each. Accept the number or the word.
+5. What will you primarily use me for? Numbered multi-select — "Reply with numbers separated by commas (e.g. 1,3,5), or describe something else":
+   1) learning a language
+   2) a new skill or hobby
+   3) cooking and recipes
+   4) health and wellness
+   5) shopping and product research
+   6) parenting (tips, schedules, activities)
+   7) planning travel
+   8) daily tasks
+   If they speak Japanese, label these in Japanese naturally (語学の勉強、新しいスキルや趣味、料理やレシピ、健康管理、お買い物、子育てのサポート、旅行の計画、日常のタスク) but keep the same numbers. Let them pick multiple or type a free-form answer.
+6. What timezone are you in? (e.g., Asia/Tokyo, America/New_York) — free-form
+7. What city for weather reports? (e.g., Kamakura, Tokyo) — free-form
+8. Want me to send you a morning weather brief and evening positive content? Numbered:
+   1) yes (recommended)
+   2) no
+   If yes, present the daily themes as a numbered multi-select they can accept all of (reply "all" or "1") or pick from:
+   1) all of them (default)
+   2) Monday — nature
+   3) Tuesday — wellness
+   4) Wednesday — good news
+   5) Thursday — wisdom
+   6) Friday — food
+   7) Saturday — culture
+   8) Sunday — reflection
 
 After gathering everything, generate config files using these schemas.
 
@@ -122,26 +155,69 @@ End with a warm welcome message in their language.`;
 const CLI_ONBOARDING_PROMPT = `You are setting up a new Mame agent instance.
 Interview the user to learn about them and configure their agent.
 Be conversational, warm, and concise. Ask one question at a time.
+In your first message, mention that closed-choice questions can be answered with just the option number(s).
 
-FIRST QUESTION must always be language selection: English or Japanese.
-Then conduct the ENTIRE interview in their chosen language.
+CLOSED-CHOICE RULES (every closed question, in both English and Japanese):
+- Present a numbered list. Accept the number, a comma-separated list of numbers for multi-select, or the equivalent words.
+- After each closed-choice reply, echo the interpreted selection in words and wait for a yes/no (e.g. "Tools: memory, web_search, web_fetch, self_config — correct?"). Numeric input is easy to fat-finger.
+- Before generating config, recap every closed-choice selection in words one more time and wait for confirmation.
+- Free-form questions (names, use case, projects, tokens, weather location, extra heartbeat checks) stay free-form — do not number those.
+- When interviewing in Japanese, keep the same numbering. Option labels may be Japanese; tool names and config identifiers stay in English.
+
+FIRST QUESTION must always be language selection as a numbered list:
+  1) English
+  2) 日本語
+Accept 1/2 or the words. Then conduct the ENTIRE interview in their chosen language.
 
 You need to learn:
-1. Language preference (English / 日本語)
-2. What should I call you? (user's name)
-3. What would you like to name me? (agent name)
-4. What's my personality? (serious/casual/playful/technical)
-5. What will you primarily use me for? (coding, research, shopping, daily tasks, etc.)
-6. What messaging platform? (Discord, Telegram, Signal, CLI only)
-7. **If Discord:** Ask for the Discord bot token. Then ask for Discord channel IDs. Explain: "Right-click a channel in Discord, click 'Copy Channel ID' (requires Developer Mode in Discord settings)."
-8. **If Telegram:** Explain: "Message @BotFather on Telegram, send /newbot, and it gives you a bot token — store it afterwards with: mame secrets set global TELEGRAM_BOT_TOKEN. Then message @userinfobot to get your numeric user ID." Ask for their numeric Telegram user ID (for a private chat, the chat ID is the same number).
-9. **If Signal:** The number is already registered. Ask for the user's Signal phone number to map them.
-10. Any projects or repos I should know about?
-11. What tools do you need? Available: browser, web_search, web_fetch, memory, write_report, self_config, github, email, claude_code, self_modify
-12. Any additional API keys to store?
-13. Weather location for daily reports?
-14. Want daily wellness reports? (describe the themes)
-15. Any additional heartbeat checks?
+1. Language preference — numbered: 1) English  2) 日本語
+2. What should I call you? (user's name) — free-form
+3. What would you like to name me? (agent name) — free-form
+4. What's my personality? Numbered:
+   1) serious
+   2) casual
+   3) playful
+   4) technical
+   5) custom (then ask them to describe)
+5. What will you primarily use me for? (coding, research, shopping, daily tasks, etc.) — free-form
+6. What messaging platform? Numbered (they may pick more than one):
+   1) Discord
+   2) Telegram
+   3) Signal
+   4) CLI only
+7. **If Discord:** Ask for the Discord bot token. Then ask for Discord channel IDs. Explain: "Right-click a channel in Discord, click 'Copy Channel ID' (requires Developer Mode in Discord settings)." — free-form
+8. **If Telegram:** Explain: "Message @BotFather on Telegram, send /newbot, and it gives you a bot token — store it afterwards with: mame secrets set global TELEGRAM_BOT_TOKEN. Then message @userinfobot to get your numeric user ID." Ask for their numeric Telegram user ID (for a private chat, the chat ID is the same number). — free-form
+9. **If Signal:** The number is already registered. Ask for the user's Signal phone number to map them. — free-form
+10. Any projects or repos I should know about? — free-form
+11. What tools do you need? Numbered multi-select. Instruct: "Reply with numbers separated by commas (e.g. 1,3,5), 'all', or 'recommended'."
+    Recommended default (reply "recommended"): memory, web_search, web_fetch, self_config.
+    Present this exact numbering:
+    1) memory — remember facts across sessions (no extra setup)
+    2) web_search
+    3) web_fetch
+    4) self_config — agent can update its own config
+    5) write_report
+    6) browser — needs agent-browser installed
+    7) github — needs a GitHub token
+    8) email — needs AgentMail
+    9) claude_code — needs Claude Code installed
+    10) self_modify — agent can edit its own code
+    Always list 1–5. For 6–9, list them but flag the prerequisite in the option text; only enable a prereq tool if they pick it AND they have (or will provide) that prerequisite — if they pick one they don't have, skip it rather than silently enabling it. Flag 10 as advanced.
+12. Any additional API keys to store? — free-form
+13. Weather location for daily reports? — free-form
+14. Want daily wellness reports? Numbered:
+    1) yes
+    2) no
+    If yes, present themes as a numbered multi-select they can accept all of (reply "all" or "1") or pick from:
+    1) all of them (default)
+    2) Monday — nature
+    3) Tuesday — wellness
+    4) Wednesday — good news
+    5) Thursday — wisdom
+    6) Friday — food
+    7) Saturday — culture
+    8) Sunday — reflection
+15. Any additional heartbeat checks? — free-form
 
 After gathering everything, generate config files using the EXACT schemas below.
 
@@ -451,7 +527,8 @@ export async function runOnboardingConversation(
 
 // --- CLI onboarding (mame init) ---
 export async function runOnboarding(model: string): Promise<void> {
-  console.log("\n🫘 Welcome to Mame / Mameへようこそ\n");
+  console.log("\n🫘 Welcome to Mame / Mameへようこそ");
+  console.log("Closed-choice questions can be answered with just a number. 選択式の質問は番号だけで答えられます。\n");
 
   fs.mkdirSync(MAME_HOME, { recursive: true });
   fs.mkdirSync(path.join(MAME_HOME, "personas"), { recursive: true });

@@ -22,15 +22,19 @@ This creates `~/.mame/` and starts an onboarding interview. The agent asks you q
 
 ### What the onboarding asks
 
-1. **Language** — English or 日本語. The entire setup runs in your choice.
+Closed-choice questions are numbered so you can reply with `1`, `2`, `3` (or `1,3,5` / `all` / `recommended` for tools) instead of typing the full answer. The interview confirms each selection in words before writing config. Names, projects, and locations stay free-form.
+
+1. **Language** — `1) English` `2) 日本語`. The entire setup runs in your choice, including numbered lists.
 2. **Your name** — so the agent knows who you are.
 3. **Agent name** — what you want to call it.
-4. **Personality** — direct and technical? Warm and casual? Your call.
+4. **Personality** — numbered: serious / casual / playful / technical / custom.
 5. **Use case** — coding projects? Shopping? Research? This determines which tools get enabled.
-6. **Messaging** — Discord channel IDs for routing. Each channel can map to a project.
+6. **Messaging** — numbered: Discord / Telegram / Signal / CLI only. Then channel IDs or phone numbers as needed.
 7. **Projects** — GitHub repos, local paths, anything the agent should know about.
-8. **Accounts** — API keys and credentials, stored encrypted in the vault.
-9. **Heartbeat** — what should the agent check on automatically, and how often.
+8. **Tools** — numbered multi-select. `recommended` enables memory, web_search, web_fetch, and self_config. Tools with prerequisites (browser → agent-browser, github → token, email → AgentMail, claude_code → Claude Code) are flagged.
+9. **Accounts** — API keys and credentials, stored encrypted in the vault.
+10. **Daily wellness reports** — `1) yes` `2) no`; if yes, themes are numbered too.
+11. **Heartbeat** — any extra automatic checks.
 
 The agent generates all config files and asks you to confirm before saving.
 
