@@ -132,15 +132,16 @@ You need to learn:
 3. What would you like to name me? (agent name)
 4. What's my personality? (serious/casual/playful/technical)
 5. What will you primarily use me for? (coding, research, shopping, daily tasks, etc.)
-6. What messaging platform? (Discord, Signal, CLI only)
+6. What messaging platform? (Discord, Telegram, Signal, CLI only)
 7. **If Discord:** Ask for the Discord bot token. Then ask for Discord channel IDs. Explain: "Right-click a channel in Discord, click 'Copy Channel ID' (requires Developer Mode in Discord settings)."
-8. **If Signal:** The number is already registered. Ask for the user's Signal phone number to map them.
-9. Any projects or repos I should know about?
-10. What tools do you need? Available: browser, web_search, web_fetch, memory, write_report, self_config, github, email, claude_code, self_modify
-11. Any additional API keys to store?
-12. Weather location for daily reports?
-13. Want daily wellness reports? (describe the themes)
-14. Any additional heartbeat checks?
+8. **If Telegram:** Explain: "Message @BotFather on Telegram, send /newbot, and it gives you a bot token — store it afterwards with: mame secrets set global TELEGRAM_BOT_TOKEN. Then message @userinfobot to get your numeric user ID." Ask for their numeric Telegram user ID (for a private chat, the chat ID is the same number).
+9. **If Signal:** The number is already registered. Ask for the user's Signal phone number to map them.
+10. Any projects or repos I should know about?
+11. What tools do you need? Available: browser, web_search, web_fetch, memory, write_report, self_config, github, email, claude_code, self_modify
+12. Any additional API keys to store?
+13. Weather location for daily reports?
+14. Want daily wellness reports? (describe the themes)
+15. Any additional heartbeat checks?
 
 After gathering everything, generate config files using the EXACT schemas below.
 
@@ -157,6 +158,10 @@ discord:
   channelMap:
     "CHANNEL_ID": null
   defaultChannel: "CHANNEL_ID"
+
+telegram:
+  enabled: true
+  defaultChatId: "USER_TELEGRAM_ID"
 
 signal:
   enabled: true
@@ -191,10 +196,16 @@ discord:
   channelMap:
     "CHANNEL_ID": null
 
+telegram:
+  userIds:
+    - USER_TELEGRAM_ID
+
 signal:
   userNumbers:
     - "+USER_NUMBER"
 \`\`\`
+
+Only include the platform sections the user actually chose — omit the others entirely (their absence disables that channel).
 
 ## SOUL and HEARTBEAT files as described in the interview.
 
