@@ -46,6 +46,14 @@ const SignalConfigSchema = z.object({
   userMap: z.record(z.string(), z.string().nullable()).default({}),
 });
 
+const TelegramConfigSchema = z.object({
+  enabled: z.boolean(),
+  /** chat_id used by notify() when no project mapping applies */
+  defaultChatId: z.string().optional(),
+  /** chat_id -> project name (nullable), mirroring discord.channelMap */
+  chatMap: z.record(z.string(), z.string().nullable()).default({}),
+});
+
 const WebhookConfigSchema = z.object({
   port: z.number().int().positive(),
 });
@@ -71,11 +79,12 @@ const MagazineConfigSchema = z
   })
   .default({});
 
-const MameConfigSchema = z.object({
+export const MameConfigSchema = z.object({
   projects: z.record(z.string(), ProjectConfigSchema).default({}),
   discord: DiscordConfigSchema.optional(),
   line: LineConfigSchema.optional(),
   signal: SignalConfigSchema.optional(),
+  telegram: TelegramConfigSchema.optional(),
   webhook: WebhookConfigSchema.optional(),
   agentmail: AgentMailConfigSchema.optional(),
   models: ModelsConfigSchema.optional(),
@@ -83,7 +92,7 @@ const MameConfigSchema = z.object({
   timezone: z.string().default("Asia/Tokyo"),
 });
 
-const PersonaConfigSchema = z.object({
+export const PersonaConfigSchema = z.object({
   name: z.string().min(1, "persona.name is required"),
   soul: z.string().min(1, "persona.soul is required (path to the SOUL.md file)"),
   language: z.string().optional(),
@@ -101,6 +110,7 @@ const PersonaConfigSchema = z.object({
     .optional(),
   line: z.object({ userIds: z.array(z.string()) }).optional(),
   signal: z.object({ userNumbers: z.array(z.string()) }).optional(),
+  telegram: z.object({ userIds: z.array(z.number().int()) }).optional(),
 });
 
 // ---------------------------------------------------------------------------
@@ -113,6 +123,7 @@ export type ProjectConfig = z.infer<typeof ProjectConfigSchema>;
 export type DiscordConfig = z.infer<typeof DiscordConfigSchema>;
 export type LineConfig = z.infer<typeof LineConfigSchema>;
 export type SignalConfig = z.infer<typeof SignalConfigSchema>;
+export type TelegramConfig = z.infer<typeof TelegramConfigSchema>;
 export type WebhookConfig = z.infer<typeof WebhookConfigSchema>;
 export type AgentMailConfig = z.infer<typeof AgentMailConfigSchema>;
 export type ModelsConfig = z.infer<typeof ModelsConfigSchema>;

@@ -33,7 +33,7 @@ const log = childLogger("agent");
 export interface Turn {
   message: string;
   imageUrls?: string[];
-  channel: "discord" | "line" | "signal" | "email" | "webhook" | "cli" | "heartbeat";
+  channel: "discord" | "line" | "signal" | "telegram" | "email" | "webhook" | "cli" | "heartbeat";
   /**
    * Channel-specific identifier for the conversation this turn came from
    * (Discord channel ID, Signal sender number). Used to pin ask-human

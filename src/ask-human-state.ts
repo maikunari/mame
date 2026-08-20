@@ -42,7 +42,7 @@ export function setQuestionDeliverer(fn: QuestionDeliverer): void {
   questionDeliverer = fn;
 }
 
-export type AskHumanChannel = "discord" | "signal" | "cli" | "webhook";
+export type AskHumanChannel = "discord" | "signal" | "telegram" | "cli" | "webhook";
 
 export interface ActiveTask {
   /**
@@ -258,9 +258,9 @@ export async function askApproval(
   // Only channels a human actually reads and can reply on. "cli" is
   // excluded on purpose: the tool layer has no access to the TUI's
   // stdin, so there'd be nowhere for an answer to come from.
-  if (turn.channel !== "discord" && turn.channel !== "signal") {
+  if (turn.channel !== "discord" && turn.channel !== "signal" && turn.channel !== "telegram") {
     throw new Error(
-      `Approval-gated tools need a messaging channel (Discord or Signal) so the user can confirm; this turn is on "${turn.channel}".`
+      `Approval-gated tools need a messaging channel (Discord, Signal, or Telegram) so the user can confirm; this turn is on "${turn.channel}".`
     );
   }
 
