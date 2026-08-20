@@ -10,7 +10,7 @@
 
 - Node.js 22+
 - A Discord server (for developer use) and/or a LINE account (for personal/Japanese use)
-- An API key for Anthropic (Claude), OpenRouter, or Google AI (Gemini)
+- An OpenRouter API key (or any OpenAI-compatible endpoint via `MAME_LLM_BASE_URL`)
 
 ### Install
 
@@ -304,9 +304,9 @@ soul: "SOUL-Mame.md"
 language: "en"
 
 models:
-  default: claude-sonnet-4-6-20250514
+  default: openrouter/anthropic/claude-sonnet-4-6
   complex: openrouter/anthropic/claude-opus-4-6
-  heartbeat: google/gemini-3.1-flash-lite-preview
+  heartbeat: openrouter/google/gemini-2.5-flash
 
 tools:
   - browser
@@ -334,8 +334,8 @@ soul: "SOUL-yuki.md"
 language: "ja"
 
 models:
-  default: google/gemini-3.1-flash-lite-preview
-  heartbeat: google/gemini-3.1-flash-lite-preview
+  default: openrouter/google/gemini-2.5-flash
+  heartbeat: openrouter/google/gemini-2.5-flash
 
 tools:
   - browser
@@ -417,7 +417,7 @@ Credentials are stored encrypted, scoped per project.
 ```bash
 # Add secrets via CLI
 npx mame secrets set global DISCORD_BOT_TOKEN
-npx mame secrets set global ANTHROPIC_API_KEY
+npx mame secrets set global OPENROUTER_API_KEY
 npx mame secrets set global LINE_CHANNEL_ACCESS_TOKEN
 npx mame secrets set global LINE_CHANNEL_SECRET
 npx mame secrets set kantan-finance VERCEL_TOKEN
@@ -437,26 +437,25 @@ Secrets are encrypted with AES-256-GCM. The master key is stored in your OS keyc
 
 ### Model configuration
 
-Mame supports three model backends, selected by prefix in the model string:
+OpenRouter-first. There is no client-side model catalog — Mame sends whatever id you name and surfaces the provider's error verbatim if it's rejected.
 
-| Prefix | Backend | SDK | API Key Env Var |
-|--------|---------|-----|-----------------|
-| _(none)_ | Anthropic direct | `@anthropic-ai/sdk` | `ANTHROPIC_API_KEY` |
-| `openrouter/` | OpenRouter | Anthropic-compatible | `OPENROUTER_API_KEY` |
-| `google/` | Google AI | `@google/generative-ai` | `GOOGLE_API_KEY` |
+| Prefix | Route | API Key |
+|--------|-------|---------|
+| `openrouter/<provider>/<model>` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` |
+| anything else | `MAME_LLM_BASE_URL` (OpenAI-compatible escape hatch) | `MAME_LLM_API_KEY` |
+
+Direct `google/*` and `anthropic/*` ids were removed in 0.4.0. Use `openrouter/google/...` and `openrouter/anthropic/...`, or set `MAME_LLM_BASE_URL` / `MAME_LLM_API_KEY`.
 
 ```yaml
-# Direct Anthropic API
-models:
-  default: claude-sonnet-4-6-20250514
-
-# Google AI (for lightweight personas and heartbeats)
-models:
-  default: google/gemini-3.1-flash-lite-preview
-
 # OpenRouter (one API key, many models)
 models:
   default: openrouter/anthropic/claude-sonnet-4-6
+  heartbeat: openrouter/google/gemini-2.5-flash
+
+# Reasoning-mandatory models need an explicit thinkingLevel (no catalog auto-set)
+thinkingLevel: medium
+models:
+  default: openrouter/minimax/minimax-m2.7
 ```
 
 **Cost guidance:**

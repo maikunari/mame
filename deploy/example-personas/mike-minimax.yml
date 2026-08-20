@@ -1,6 +1,7 @@
 name: "Mame-Mini"
 soul: "SOUL-Mame.md"
 language: "en"
+thinkingLevel: medium
 
 models:
   default: openrouter/minimax/minimax-m2.7
