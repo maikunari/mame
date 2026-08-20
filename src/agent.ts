@@ -33,7 +33,7 @@ const log = childLogger("agent");
 export interface Turn {
   message: string;
   imageUrls?: string[];
-  channel: "discord" | "line" | "signal" | "email" | "webhook" | "cli" | "heartbeat";
+  channel: "discord" | "line" | "signal" | "telegram" | "email" | "webhook" | "cli" | "heartbeat";
   /**
    * Channel-specific identifier for the conversation this turn came from
    * (Discord channel ID, Signal sender number). Used to pin ask-human
@@ -86,6 +86,15 @@ async function loadProjectContext(project: string): Promise<string> {
 
 async function fetchImageAsContent(url: string): Promise<ImageContent | null> {
   try {
+    if (url.startsWith("data:")) {
+      const comma = url.indexOf(",");
+      if (comma < 0) return null;
+      const meta = url.slice(5, comma);
+      const data = url.slice(comma + 1);
+      if (!meta.includes("base64") || !data) return null;
+      const mimeType = meta.split(";")[0] || "image/png";
+      return { type: "image", data, mimeType };
+    }
     const res = await fetch(url);
     const buffer = Buffer.from(await res.arrayBuffer());
     const mimeType = res.headers.get("content-type") || "image/png";

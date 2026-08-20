@@ -128,6 +128,19 @@ describe("provideAnswer routing", () => {
     await expect(p).resolves.toBe("ok");
     m.clearTask("t1");
   });
+
+  it("round-trips a telegram-pinned pending question", async () => {
+    m.registerTask({ taskId: "t1", channel: "telegram", channelId: "4242", persona: "mike" });
+    const p = m.askHuman("q", async () => {});
+    await Promise.resolve();
+    expect(m.hasPendingQuestion("telegram", "4242")).toBe(true);
+    expect(m.hasPendingQuestion("telegram", "999")).toBe(false);
+    expect(m.hasPendingQuestion("discord", "4242")).toBe(false);
+    expect(m.provideAnswer("telegram", "4242", "ship it")).toBe(true);
+    await expect(p).resolves.toBe("ship it");
+    expect(m.hasPendingQuestion()).toBe(false);
+    m.clearTask("t1");
+  });
 });
 
 describe("askApproval", () => {
@@ -172,6 +185,23 @@ describe("askApproval", () => {
     await expect(
       m.askApproval("ok?", { channel: "webhook", personaId: "mike" })
     ).rejects.toThrow(/messaging channel/);
+    expect(m.getActiveTask()).toBeNull();
+  });
+
+  it("accepts telegram as a messaging channel", async () => {
+    m.setQuestionDeliverer(async () => {
+      setTimeout(() => m.provideAnswer("telegram", "4242", "yes"), 0);
+    });
+    await expect(
+      m.askApproval("ok?", { channel: "telegram", channelId: "4242", personaId: "mike" })
+    ).resolves.toBe("yes");
+    expect(m.getActiveTask()).toBeNull();
+  });
+
+  it("does not reject telegram with the channel-needs-messaging error", async () => {
+    await expect(
+      m.askApproval("ok?", { channel: "telegram", channelId: "4242", personaId: "mike" })
+    ).rejects.toThrow(/no question deliverer/);
     expect(m.getActiveTask()).toBeNull();
   });
 
