@@ -64,7 +64,7 @@ Message your agent on **Discord**, **Telegram**, **LINE**, or the **TUI** (termi
 
 **Discord:** Each channel can be mapped to a project — messages in `#kantan-finance` automatically load that project's context and memories. Messages in unmapped channels use global context.
 
-**Telegram:** Create a bot with [@BotFather](https://t.me/BotFather), store the token in the vault as `global/TELEGRAM_BOT_TOKEN`, then add your numeric user ID (from [@userinfobot](https://t.me/userinfobot)) to the persona's `telegram.userIds` allowlist. Only those IDs get replies; everyone else is ignored silently. Enable the channel in `config.yml` (`telegram.enabled: true`) and set `defaultChatId` so heartbeat briefs and `ask_human` questions can reach you. The daemon long-polls `getUpdates` — no public webhook URL required.
+**Telegram:** Create a bot with [@BotFather](https://t.me/BotFather), store the token in the vault as `global/TELEGRAM_BOT_TOKEN`, then add your numeric user ID (from [@userinfobot](https://t.me/userinfobot)) to the persona's `telegram.userIds` allowlist. Only those IDs get replies; everyone else is ignored silently. Enable the channel in `config.yml` (`telegram.enabled: true`) and set `defaultChatId` so heartbeat briefs and `ask_human` questions can reach you. `defaultChatId` and `chatMap` keys must be **private** chat IDs (positive, same as your user id) — group chats are not supported, and replies sent there are dropped. The daemon long-polls `getUpdates` — no public webhook URL required.
 
 **LINE:** Perfect for Japanese-language personal assistants. Each LINE user ID can be mapped to a persona. Your wife messages Siri-chan on LINE in Japanese, you message Mame on Discord in English — same machine, different agents.
 

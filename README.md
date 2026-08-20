@@ -253,6 +253,9 @@ Bot token lives in the vault as `global/TELEGRAM_BOT_TOKEN` (create a bot with [
 telegram:
   enabled: true
   defaultChatId: "123456789"
+  # chatMap keys must be private chat IDs (positive; same as the user id).
+  # Group chats cannot answer ask_human / approval prompts — inbound
+  # messages where chat.type != "private" are dropped.
   # chatMap:
   #   "123456789": my-project
 ```

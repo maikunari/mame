@@ -48,9 +48,14 @@ const SignalConfigSchema = z.object({
 
 const TelegramConfigSchema = z.object({
   enabled: z.boolean(),
-  /** chat_id used by notify() when no project mapping applies */
+  /** Private chat_id used by notify() when no project mapping applies */
   defaultChatId: z.string().optional(),
-  /** chat_id -> project name (nullable), mirroring discord.channelMap */
+  /**
+   * Private chat_id -> project name (nullable), mirroring discord.channelMap.
+   * Keys must be private chat IDs (positive; same as the user's Telegram id).
+   * Group/supergroup/channel IDs are negative; inbound messages from those
+   * chats are dropped, so questions delivered there cannot be answered.
+   */
   chatMap: z.record(z.string(), z.string().nullable()).default({}),
 });
 
