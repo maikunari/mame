@@ -222,6 +222,7 @@ async function main(): Promise<void> {
             soulFile: personaConfig.soul,
             model: personaConfig.models.default,
             tools: personaConfig.tools,
+            thinkingLevel: personaConfig.thinkingLevel,
           });
 
           console.log(`\n${reply}\n`);
@@ -673,7 +674,7 @@ async function main(): Promise<void> {
     }
 
     default:
-      console.log(`🫘 Mame v0.3.0 — Minimal Persistent Agent
+      console.log(`🫘 Mame v0.4.0 — Minimal Persistent Agent
 
 Usage:
   mame init                      First-time setup with onboarding interview

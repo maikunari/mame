@@ -1,6 +1,6 @@
 {
   "name": "mame",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Minimal persistent AI agent that lives on your machine",
   "type": "module",
   "main": "dist/index.js",
@@ -15,11 +15,9 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "0.118.0",
     "@line/bot-sdk": "^9.0.0",
-    "@mariozechner/pi-agent-core": "0.65.2",
-    "@mariozechner/pi-ai": "0.65.2",
     "@modelcontextprotocol/sdk": "^1.29.0",
+    "@sinclair/typebox": "0.34.49",
     "@octokit/rest": "^20.0.0",
     "@xenova/transformers": "^2.17.2",
     "better-sqlite3": "^12.0.0",
